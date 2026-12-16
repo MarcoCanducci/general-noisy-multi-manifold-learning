@@ -29,7 +29,7 @@ def test_walk_through_all_steps(app):
             assert a._done() == step + 1 and a.alert.alert_type in ("success", "warning")
     assert len(a.learner.manifolds_) >= 3
     a.w_layers.value = ["Raw data", "Kept points (noisy)", "Diffused points", "Dimensionality index", "Graphs",
-                        "Attached points", "AGTM (fitted graph)", "Scale r"]
+                        "Attached points", "AGTM (fitted graph)", "Ball of the radius"]
     a.w_manifold.value = 0
     a.w_quantity.value = "x3"
     a._explore()
@@ -178,7 +178,12 @@ def test_filter_preview_threshold_radii_and_ball():
     assert a.pre_tabs._names == ["3a. Diffusion", "3b. Filter"] and a.b_diffuse.visible and not a.b_pre.visible
     a._diffuse_then_filter()
     assert a.pre_tabs.active == 1 and a._scores["points"] is a._diffused[1].diffused
-    assert a._preview and a.fig_pre.object is not None and a._ball == (a.w_f_rad.value, "filter radius")
+    assert a._preview and a.fig_pre.object is not None
+    assert a._ball_now() == (a.w_f_rad.value, "filter radius")           # the ball has the radius of the open sub-step ...
+    assert "Ball of the radius" not in a.w_layers.value                   # ... and is never switched on by the program
+    a.pre_tabs.active = 0
+    assert a._ball_now() == (a.w_saf_h.value, "SAF kernel scale")
+    a.pre_tabs.active = 1
     a.w_f_min.value = 12
     a._on_threshold()
     kept = int(a._threshold()[1].sum())
@@ -210,27 +215,27 @@ def test_filter_preview_threshold_radii_and_ball():
         warnings.simplefilter("ignore")
         a._run_step_impl(2)
     assert len(a.learner.preprocess_) == kept
-    # a radius of its own for the dimensionality index, and the ball of the radius being set
+    # a radius of its own for the dimensionality index; moving a radius never switches the ball on
+    a.tabs.active = 3
     a.w_idx_r.value = 0.8 * r
     a._on_radius("w_idx_r")
-    assert a._ball == (a.w_idx_r.value, "radius of the dimensionality index") and "Scale r" in a.w_layers.value
+    assert "Ball of the radius" not in a.w_layers.value
+    assert a._ball_now() == (a.w_idx_r.value, "radius of the dimensionality index")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         a._run_step_impl(3)
     assert np.isclose(a.learner.index_radius, 0.8 * r) and "index_radius=" in a.script()
-    a.w_layers.value = [v for v in a.w_layers.value if v != "Scale r"]
+    # ticked by the user, the ball is one more layer: the others stay, and it follows the open step
+    a.w_layers.value = ["Raw data", "Diffused points", "Ball of the radius"]
+    names = [t.name for t in a._pane.object.data]
+    assert names[:2] == ["raw data", "diffused points"] and names[-1].startswith("radius of the dimensionality index")
+    a.tabs.active = 1
+    a._on_tab()
+    assert [t.name for t in a._pane.object.data][-1].startswith("scale r")
+    a.w_layers.value = ["Raw data"]
     a.w_r.value = 1.2 * r                                  # a new scale resets the radii and the scores
-    assert np.isclose(a.w_idx_r.value, 1.2 * r) and a._scores is None and a._ball is None
-    assert "Scale r" not in a.w_layers.value               # ... without drawing a ball that nobody asked for
-    for name in ("w_la_rad", "w_gr_r", "w_idx_r"):         # the page echoes the radii set by the program: no ball for those
-        a._on_radius(name)
-        assert a._ball is None
-    a.w_idx_r.value = 0.5 * a.w_r.value                    # the index radius moved by hand: its ball, not that of the radii following it
-    a._on_radius("w_gr_r")
-    a._on_radius("w_idx_r")
-    a._on_radius("w_ag_r")
-    assert a._ball == (a.w_idx_r.value, "radius of the dimensionality index")
-
+    assert np.isclose(a.w_idx_r.value, 1.2 * r) and a._scores is None
+    assert "Ball of the radius" not in a.w_layers.value
 
 
 def test_radii_of_graphs_and_density_models_and_ball_placement(app):
@@ -254,8 +259,8 @@ def test_radii_of_graphs_and_density_models_and_ball_placement(app):
     a.w_gr_r.value = 1.1 * r
     a._sync_params()
     assert L.stale_stages == ("graphs", "agtm")
-    a._on_radius("w_gr_r")
-    assert a._ball == (a.w_gr_r.value, "radius of the graphs")
+    a.tabs.active = 4
+    assert a._ball_now() == (a.w_gr_r.value, "radius of the graphs")
     # the ball is drawn near the boundary of the data, where there are few points
     V = a._view()(a.X)
     c = a._ball_centre(V, a.w_gr_r.value, False)
@@ -267,3 +272,40 @@ def test_radii_of_graphs_and_density_models_and_ball_placement(app):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         a._run_step_impl(5)
+
+
+def test_file_window(tmp_path):
+    a = App()
+    (tmp_path / "sub").mkdir()
+    np.savetxt(tmp_path / "sub" / "t.csv", np.random.default_rng(0).random((40, 3)), delimiter=",", header="a,b,c", comments="")
+    (tmp_path / "notes.md").write_text("not a table")
+    a.w_path.value = ""
+    a.fb_dir.value = str(tmp_path)
+    a._fb_start()
+    assert a.fb_window.open and list(a._fb_entries) == ["[folder]  sub"]          # folders and tables only
+    a.fb_list.value = "[folder]  sub"
+    assert a.fb_load.disabled and not a.fb_enter.disabled
+    a._fb_open()
+    assert a.fb_dir.value == str((tmp_path / "sub").resolve()) and len(a._fb_entries) == 1
+    a.fb_list.value = next(iter(a._fb_entries))
+    assert not a.fb_load.disabled
+    a._fb_open()
+    assert not a.fb_window.open and a.source == "t.csv" and a.table.shape == (40, 3)
+
+
+def test_saving_to_a_folder(app, tmp_path):
+    a = app
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        a._run_step_impl(5)
+    a.w_out.value = str(tmp_path / "out")
+    a.w_viewer_max.value = 2000
+    a._save_to_folder()
+    files = {f.name: f.stat().st_size for f in (tmp_path / "out").iterdir()}
+    assert set(files) == {v[0] for v in a.exports.values()} and min(files.values()) > 100
+    small = files["manydream_viewer.html"]
+    a.w_viewer_max.value = 0
+    a.w_out_what.value = ["viewer"]
+    a._save_to_folder()
+    assert (tmp_path / "out" / "manydream_viewer.html").stat().st_size > small       # all points against a sample
+    assert a.alert.alert_type == "success" and "manydream_viewer.html" in a.save_info.object

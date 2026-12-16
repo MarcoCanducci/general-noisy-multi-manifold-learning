@@ -99,7 +99,7 @@ def _graph_embedding(means: np.ndarray, edges: np.ndarray, dim: int, max_landmar
 
 
 def _cloud_embedding(means: np.ndarray, edges: np.ndarray, P: np.ndarray, dim: int, k: int = 8,
-                     max_landmarks: int = 1000, seed: int = 0):
+                     max_landmarks: int = 1000, seed: int = 0, block_bytes: float = 64e6):
     """Intrinsic coordinates of a structure measured through its data points.
 
     Nodes and points are joined in one neighbourhood graph (``k`` nearest neighbours plus the
@@ -128,15 +128,41 @@ def _cloud_embedding(means: np.ndarray, edges: np.ndarray, P: np.ndarray, dim: i
     A = coo_matrix((w, (i, j)), shape=(n, n)).tocsr()
     A = A.maximum(A.T)
     land = np.arange(n) if n <= max_landmarks else np.sort(np.random.default_rng(seed).choice(n, max_landmarks, replace=False))
-    Dl = shortest_path(A, method="D", directed=False, indices=land)
-    finite = np.isfinite(Dl)
-    Dl[~finite] = 1.5 * Dl[finite].max() if finite.any() else 1.0
-    D2 = Dl[:, land] ** 2
+    # distances from the landmarks, a block of landmarks at a time: a table (landmarks x points) larger than
+    # ``block_bytes`` is never held, at the price of computing the distances twice
     L = len(land)
+    step = max(1, min(L, int(block_bytes // (8 * n))))
+
+    kept = []
+
+    def blocks():
+        if kept:                                  # small enough to hold: computed once
+            yield 0, kept[0].copy()
+            return
+        for a in range(0, L, step):
+            d = shortest_path(A, method="D", directed=False, indices=land[a:a + step])
+            if step >= L:
+                kept.append(d.copy())
+            yield a, d
+
+    D2, top = np.empty((L, L)), 0.0
+    for a, d in blocks():                         # first pass: landmark to landmark, and the largest finite distance
+        f = np.isfinite(d)
+        top = max(top, float(d[f].max()) if f.any() else 0.0)
+        D2[a:a + len(d)] = d[:, land]
+    fill = 1.5 * top if top > 0 else 1.0
+    D2[~np.isfinite(D2)] = fill
+    D2 **= 2
     J = np.eye(L) - 1.0 / L
     vals, vecs = eigh(-0.5 * J @ D2 @ J, subset_by_index=[max(L - m, 0), L - 1])
     vals, vecs = np.maximum(vals[::-1], 1e-12), vecs[:, ::-1]
-    emb = (-0.5 * (vecs / np.sqrt(vals)).T @ (Dl ** 2 - D2.mean(1, keepdims=True))).T
+    W, mu = vecs / np.sqrt(vals), D2.mean(1)
+    emb = np.zeros((n, W.shape[1]))
+    for a, d in blocks():                         # second pass: every point from its distances to the landmarks
+        d[~np.isfinite(d)] = fill
+        d **= 2
+        d -= mu[a:a + len(d), None]
+        emb += -0.5 * d.T @ W[a:a + len(d)]
     out = np.zeros((n, m))
     out[:, :emb.shape[1]] = emb
     return out[:K], out[K:]
@@ -396,7 +422,8 @@ def _join_pieces(nodes, anchors, seams, anchor_weight: float = 0.05, sweeps: int
     return T
 
 
-def _version_payload(H, X, hops: int, min_region: int) -> dict:
+def _version_payload(H, X, hops: int, min_region: int, rows=None, n_all=None) -> dict:
+    """``rows``: the points of the ``n_all`` original ones that ``X`` holds (a sample), or None for all of them."""
     res = H.regional_deviation(X, hops=hops, min_region=min_region)
     leaves = H.leaves()
     structures, node_id = [], {}
@@ -452,26 +479,29 @@ def _version_payload(H, X, hops: int, min_region: int) -> dict:
     collect(H.root_)
     items = []
     for g_, model in models.items():
-        rows = np.flatnonzero(gid == g_)
-        if len(rows) == 0:
+        sel = np.flatnonzero(gid == g_)
+        if len(sel) == 0:
             continue
         emb = _graph_embedding(model.means_, model.graph.edges, int(model.graph.dim))[0]
-        ppos[rows, :emb.shape[1]] = _point_layout(X[rows], model.means_, emb, model.graph.edges,
-                                                  np.asarray(res["node"])[rows], int(model.graph.dim))
+        ppos[sel, :emb.shape[1]] = _point_layout(X[sel], model.means_, emb, model.graph.edges,
+                                                  np.asarray(res["node"])[sel], int(model.graph.dim))
         if int(model.graph.dim) >= 2:
-            e2, p2 = _cloud_embedding(model.means_, model.graph.edges, X[rows], int(model.graph.dim))
+            e2, p2 = _cloud_embedding(model.means_, model.graph.edges, X[sel], int(model.graph.dim))
             structures[g_]["emb2"] = _b64(e2, np.float32)
-            ppos2[rows, :p2.shape[1]] = p2
+            ppos2[sel, :p2.shape[1]] = p2
         else:
-            e2, p2 = _cloud_embedding(model.means_, model.graph.edges, X[rows], 2)
+            e2, p2 = _cloud_embedding(model.means_, model.graph.edges, X[sel], 2)
         pad = lambda a: np.c_[a, np.zeros((len(a), 3 - a.shape[1]))] if a.shape[1] < 3 else a[:, :3]  # noqa: E731
-        items.append({"g": g_, "means": model.means_, "edges": model.graph.edges, "rows": rows,
+        items.append({"g": g_, "means": model.means_, "edges": model.graph.edges, "rows": sel,
                       "own_nodes": pad(e2), "own_points": pad(p2)})
     counts = np.bincount(sid[sid >= 0], minlength=len(structures))
     for s in structures:
         s["points"] = int(counts[s["id"]])
-    idx = _dimension_labels(H, len(X))
-    stat = _point_status(H, len(X))
+    idx = _dimension_labels(H, len(X) if rows is None else n_all)
+    stat = _point_status(H, len(X) if rows is None else n_all)
+    if rows is not None:                          # labels kept per original point: take those of the sample
+        idx = None if not idx else (idx[0][rows], idx[1][rows])
+        stat = None if not stat else (stat[0][rows],) + tuple(stat[1:])
     return {
         "status": _b64(stat[0], np.int8) if stat else "",
         "status_names": stat[1] if stat else [],
@@ -507,9 +537,15 @@ def _extra_payload(extra, n: int) -> list:
     return out
 
 
-def viewer_payload(X, versions: dict, names=None, hops: int = 2, min_region: int = 30, extra=None) -> dict:
-    """The data embedded in the viewer page (JSON-serialisable)."""
+def viewer_payload(X, versions: dict, names=None, hops: int = 2, min_region: int = 30, extra=None,
+                   max_points: int | None = None, random_state: int = 0) -> dict:
+    """The data embedded in the viewer page (JSON-serialisable). With ``max_points``, a random sample of the points."""
     X = as_points(X)
+    n_all, rows = len(X), None
+    if max_points and n_all > max_points:
+        rows = np.sort(np.random.default_rng(random_state).choice(n_all, int(max_points), replace=False))
+        X = np.ascontiguousarray(X[rows])
+        extra = {k: np.asarray(v)[rows] for k, v in (extra or {}).items()}
     n, d = X.shape
     names = list(names) if names is not None else [f"x{k + 1}" for k in range(d)]
     if len(names) != d:
@@ -518,11 +554,13 @@ def viewer_payload(X, versions: dict, names=None, hops: int = 2, min_region: int
         raise ValueError("at least one version is required")
     return {"n": n, "d": d, "names": names, "X": _b64(X, np.float32), "extra": _extra_payload(extra, n),
             "scores": [{"key": k, "label": l, "low": low, "help": SCORE_HELP.get(k, "")} for k, l, low in SCORES],
-            "versions": [{"name": str(name), **_version_payload(H, X, hops, min_region)} for name, H in versions.items()]}
+            "versions": [{"name": str(name), **_version_payload(H, X, hops, min_region, rows, n_all)}
+                         for name, H in versions.items()]}
 
 
 def export_viewer(path, X, versions, names=None, title: str = "MANY-DREAM viewer", plotlyjs: str = "inline",
-                  hops: int = 2, min_region: int = 30, extra=None) -> Path:
+                  hops: int = 2, min_region: int = 30, extra=None, max_points: int | None = None,
+                  random_state: int = 0) -> Path:
     """Write the standalone viewer page.
 
     Parameters
@@ -538,10 +576,14 @@ def export_viewer(path, X, versions, names=None, title: str = "MANY-DREAM viewer
         Additional per-point labels (numeric, or text/categorical) offered for colouring the
         points and the graph nodes, e.g. physical parameters. More can be added later in the
         page itself by loading a CSV file.
+    max_points : int, optional
+        Show at most this many points, drawn at random (``random_state``). The size of the page and the
+        memory needed to write and to open it grow with the number of points; the structures are not
+        affected. Default: all points.
     """
     if not isinstance(versions, dict):
         versions = {"model": versions}
-    payload = viewer_payload(X, versions, names, hops, min_region, extra)
+    payload = viewer_payload(X, versions, names, hops, min_region, extra, max_points, random_state)
     if plotlyjs == "inline":
         from plotly.offline import get_plotlyjs
 
@@ -550,10 +592,19 @@ def export_viewer(path, X, versions, names=None, title: str = "MANY-DREAM viewer
         lib = '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
     else:
         raise ValueError("plotlyjs must be 'inline' or 'cdn'")
-    html = (_TEMPLATE.replace("/*__DATA__*/", json.dumps(payload, separators=(",", ":")))
-            .replace("<!--__PLOTLY__-->", lib).replace("__TITLE__", title))
+    # written piece by piece: the page is never held in memory as one string next to its parts
     path = Path(path)
-    path.write_text(html, encoding="utf-8")
+    head, tail = _TEMPLATE.replace("__TITLE__", title).split("/*__DATA__*/")
+    with open(path, "w", encoding="utf-8") as fh:
+        for part in (head, tail):
+            before, mark, after = part.partition("<!--__PLOTLY__-->")
+            fh.write(before)
+            if mark:
+                fh.write(lib)
+                fh.write(after)
+            if part is head:
+                for chunk in json.JSONEncoder(separators=(",", ":")).iterencode(payload):
+                    fh.write(chunk)
     return path
 
 

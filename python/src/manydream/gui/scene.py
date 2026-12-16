@@ -102,11 +102,16 @@ def _plotly(scene: Scene, height: int):
                                        line=dict(color=color, width=width), hoverinfo="skip",
                                        connectgaps=False))
     fig = go.Figure(traces)
+    legend_title = f"{len(traces)} entries (scroll)" if len(traces) > 20 else ""
     axis = dict(backgroundcolor="white", gridcolor="#dddcd6", zerolinecolor="#dddcd6", color="#52514e")
     cam = dict(eye=dict(x=0, y=0, z=2.2), up=dict(x=0, y=1, z=0)) if scene.flat else None
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="white",
-                      legend=dict(orientation="h", y=0.99, x=0.01, font=dict(size=11), itemsizing="constant"),
-                      scene=dict(aspectmode="data", camera=cam,
+                      # the legend is a narrow window of fixed height beside the plot: with many structures it
+                      # scrolls (mouse wheel or its bar) instead of growing over the view
+                      legend=dict(orientation="v", x=0.86, xanchor="left", y=0.99, yanchor="top", maxheight=0.6,
+                                  font=dict(size=11), itemsizing="constant", bgcolor="rgba(255,255,255,0.9)",
+                                  bordercolor="#dddcd6", borderwidth=1, title=dict(text=legend_title, font=dict(size=11))),
+                      scene=dict(aspectmode="data", camera=cam, domain=dict(x=[0.0, 0.85], y=[0.0, 1.0]),
                                  xaxis=dict(title=scene.labels[0], **axis), yaxis=dict(title=scene.labels[1], **axis),
                                  zaxis=dict(title=scene.labels[2] if len(scene.labels) > 2 else "", **axis)),
                       uirevision="keep")

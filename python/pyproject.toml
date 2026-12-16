@@ -23,7 +23,7 @@ dependencies = ["numpy>=1.23", "scipy>=1.9"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.6", "networkx", "plotly>=5.18"]
-gui = ["matplotlib>=3.6", "panel>=1.4", "pyvista>=0.43", "vtk>=9.2", "plotly>=5.18", "pandas>=1.5", "networkx"]
+gui = ["matplotlib>=3.6", "panel>=1.6", "pyvista>=0.43", "vtk>=9.2", "plotly>=5.18", "pandas>=1.5", "networkx"]
 io = ["h5py", "astropy", "pandas>=1.5"]
 test = ["pytest", "matplotlib>=3.6", "networkx", "plotly>=5.18"]
 all = ["manydream[viz,gui,io,test]", "networkx"]

@@ -19,9 +19,9 @@ called `examm` before version 0.2; models saved under that name still load.
 
 ## Install
 
-Requirements: Git, Python 3.10 or newer, a C++17 compiler and CMake (on Ubuntu / WSL:
-`sudo apt install build-essential cmake`), and an internet connection for the download and the
-install. Once installed, everything runs offline.
+Requirements: Git, Python 3.10 or newer with its development headers, a C++17 compiler and CMake
+(on Ubuntu / WSL: `sudo apt install build-essential cmake python3-dev python3-venv`), and an
+internet connection for the download and the install. Once installed, everything runs offline.
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/MarcoCanducci/general-noisy-multi-manifold-learning.git
@@ -32,7 +32,7 @@ cd general-noisy-multi-manifold-learning && git sparse-checkout set python
 ```
 
 ```bash
-python -m venv venv && source venv/bin/activate && pip install "./python[gui]"
+python3 -m venv venv && source venv/bin/activate && pip install "./python[gui]"
 ```
 
 ```bash
@@ -41,8 +41,22 @@ manydream-gui
 
 The first two commands download only the Python package (about 90 MB instead of the whole
 repository, 1.6 GB). The third creates a virtual environment and installs the package with the GUI;
-on Windows, activate it with `venv\Scripts\activate` instead of `source venv/bin/activate`. The last
-opens the GUI in the browser: choose a built-in example in step 1 and run the steps in order.
+on Windows, use `python` instead of `python3` and activate with `venv\Scripts\activate` instead of
+`source venv/bin/activate`. The last opens the GUI in the browser: choose a built-in example in
+step 1 and run the steps in order.
+
+If something goes wrong:
+
+- `Could NOT find Python (missing: Development.Module)` during the install: the Python headers are
+  missing; `sudo apt install python3-dev`, then repeat the `pip install`.
+- `ensurepip is not available` when creating the environment: `sudo apt install python3-venv`.
+- `xdg-open: no method available` (or no window opens) when starting the GUI: the GUI is running,
+  but the system has no browser to open, as under WSL or on a remote machine. Leave it running and
+  open `http://localhost:5006` yourself: under WSL in the browser of Windows; on a remote machine
+  after `ssh -L 5006:localhost:5006 host` from your own computer. `manydream-gui --no-browser`
+  starts it without trying to open a browser.
+- Stop the GUI with Ctrl+C. Ctrl+Z only suspends it and keeps the port busy; end a suspended one
+  with `kill %1`.
 
 From an existing copy of the repository, `pip install ./python` installs the library alone; add
 `[viz]`, `[gui]` or `[all]` for the extras. Prebuilt manylinux wheels are produced by the `wheels`
@@ -358,8 +372,9 @@ The steps expose the same choices as the library:
   of step 2 (0.5 r for the density filter, 0.7 r for LAAT and MBMS, 0.3 r for SAF, r for the index) and are
   reset when `r` changes. The radius of the graphs (`graph_radius`) and the radius within which points are
   attached to a graph for its density model (`agtm_radius`) start at the radius of the index and follow it
-  until changed. Moving a radius draws a wire ball of that size in the view, placed near the boundary of
-  the data where there are fewest points, to compare with the structures.
+  until changed. Ticking the layer *Ball of the radius* draws a wire ball with the radius of the open step,
+  placed near the boundary of the data where there are fewest points, to compare with the structures. The
+  ball is shown only while that layer is ticked, on top of the other layers.
 - **Dimensionality**: the radius of the neighbourhoods (`index_radius`), the smoothing width, estimating
   the index on a thinned copy of the data (`index_preprocess`), and the inverse-density weighting
   (`index_density_weight`). It works on the filtered and diffused points of step 3.
@@ -367,7 +382,17 @@ The steps expose the same choices as the library:
   and the co-moving frames with a slider to walk along the filament and a movie download. Each view has its
   own choice of quantities (columns of the table). Both are drawn as soon as a filament is selected and
   redrawn when their quantities change; a checkbox turns this off, and the buttons redraw after changing
-  the other settings.
+  the other settings. The settings of each view sit directly above its figure, and every setting has a
+  "?" that explains it on hovering or clicking.
+- **Loading a table**: *Browse for a file…* opens a window that lists the folders and tables of the machine
+  that runs the GUI; the path can also be typed, or a small file uploaded through the browser.
+- **Many structures**: the legend of the 3-D view is a narrow window beside the plot that scrolls, so
+  thousands of filaments do not cover the view.
+- **Exports and large data**: every download says what its file contains. A download is built in the memory
+  of the server and passes through the browser; for large data use *Save the ticked items to the folder*
+  in the last step, which writes the files directly to the disk one after the other. The viewer page can
+  be limited to a random sample of the points (`export_viewer(..., max_points=...)` from the library); the
+  structures are still fitted on all points.
 
 Because it runs in the browser it needs no X server under WSL, and it can be used on a remote
 machine through an SSH port forward (`ssh -L 5006:localhost:5006 host`, then `manydream-gui
