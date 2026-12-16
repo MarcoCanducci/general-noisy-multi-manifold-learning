@@ -372,8 +372,9 @@ The steps expose the same choices as the library:
   of step 2 (0.5 r for the density filter, 0.7 r for LAAT and MBMS, 0.3 r for SAF, r for the index) and are
   reset when `r` changes. The radius of the graphs (`graph_radius`) and the radius within which points are
   attached to a graph for its density model (`agtm_radius`) start at the radius of the index and follow it
-  until changed. Moving a radius draws a wire ball of that size in the view, placed near the boundary of
-  the data where there are fewest points, to compare with the structures.
+  until changed. Ticking the layer *Ball of the radius* draws a wire ball with the radius of the open step,
+  placed near the boundary of the data where there are fewest points, to compare with the structures. The
+  ball is shown only while that layer is ticked, on top of the other layers.
 - **Dimensionality**: the radius of the neighbourhoods (`index_radius`), the smoothing width, estimating
   the index on a thinned copy of the data (`index_preprocess`), and the inverse-density weighting
   (`index_density_weight`). It works on the filtered and diffused points of step 3.
@@ -381,7 +382,17 @@ The steps expose the same choices as the library:
   and the co-moving frames with a slider to walk along the filament and a movie download. Each view has its
   own choice of quantities (columns of the table). Both are drawn as soon as a filament is selected and
   redrawn when their quantities change; a checkbox turns this off, and the buttons redraw after changing
-  the other settings.
+  the other settings. The settings of each view sit directly above its figure, and every setting has a
+  "?" that explains it on hovering or clicking.
+- **Loading a table**: *Browse for a file…* opens a window that lists the folders and tables of the machine
+  that runs the GUI; the path can also be typed, or a small file uploaded through the browser.
+- **Many structures**: the legend of the 3-D view is a narrow window beside the plot that scrolls, so
+  thousands of filaments do not cover the view.
+- **Exports and large data**: every download says what its file contains. A download is built in the memory
+  of the server and passes through the browser; for large data use *Save the ticked items to the folder*
+  in the last step, which writes the files directly to the disk one after the other. The viewer page can
+  be limited to a random sample of the points (`export_viewer(..., max_points=...)` from the library); the
+  structures are still fitted on all points.
 
 Because it runs in the browser it needs no X server under WSL, and it can be used on a remote
 machine through an SSH port forward (`ssh -L 5006:localhost:5006 host`, then `manydream-gui

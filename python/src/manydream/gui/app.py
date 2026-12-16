@@ -27,12 +27,24 @@ EXAMPLES = {
 }
 EXAMPLE_R = {"Three interlocked toroids (3-D)": 0.1, "Mixed manifolds D1 (3-D)": 0.1,
              "Three filaments (3-D)": 0.1, "3-torus (4-D)": 1.5}
+BALL = "Ball of the radius"      # layer: a wire ball with the radius of the step that is open
 LAYERS = ["Raw data", "Kept points (noisy)", "Diffused points", "Dimensionality index", "Graphs",
-          "Attached points", "AGTM (fitted graph)", "Scale r"]
+          "Attached points", "AGTM (fitted graph)", BALL]
 # radii that can be set per step: widget -> (default as a multiple of r, what the ball in the view is called)
 RADII = {"w_f_rad": (0.5, "filter radius"), "w_la_rad": (0.7, "radius of the ants"), "w_saf_h": (0.3, "SAF kernel scale"),
          "w_mb_rad": (0.7, "MBMS radius"), "w_idx_r": (1.0, "radius of the dimensionality index"),
          "w_gr_r": (1.0, "radius of the graphs"), "w_ag_r": (1.0, "radius of the attached points")}
+
+
+TABLE_SUFFIXES = (".csv", ".txt", ".dat", ".tsv", ".npy", ".npz", ".h5", ".hdf5", ".fits")
+
+
+def _size(path) -> str:
+    n = float(Path(path).stat().st_size)
+    for unit in ("B", "kB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1000
 
 
 def suggest_radius(X, target: int = 30, sample: int = 2000, seed: int = 0) -> float:
@@ -98,8 +110,33 @@ class App:
         # --- 1 data
         self.w_example = W.Select(name="Built-in example", options=list(EXAMPLES))
         self.b_example = W.Button(name="Load example", button_type="primary")
-        self.w_path = W.TextInput(name="File on this machine", placeholder="/path/to/table.csv | .npy | .npz | .h5 | .fits")
-        self.b_path = W.Button(name="Load file", button_type="primary")
+        self.b_browse = W.Button(name="Browse for a file…", button_type="primary")
+        self.w_path = W.TextInput(name="or type its path", placeholder="/path/to/table.csv | .npy | .npz | .h5 | .fits")
+        self.b_path = W.Button(name="Load file", button_type="default")
+        # the window in which a file is chosen: the content of a folder of this machine
+        self.fb_dir = W.TextInput(name="Folder", value=str(Path.cwd()), sizing_mode="stretch_width")
+        self.fb_list = W.Select(name="Content (folders first; tables only)", options=[], size=16, sizing_mode="stretch_width")
+        self.fb_up = W.Button(name="Up one folder", button_type="default", width=130)
+        self.fb_home = W.Button(name="Home", button_type="default", width=80)
+        self.fb_enter = W.Button(name="Open folder", button_type="default", width=120)
+        self.fb_load = W.Button(name="Load this file", button_type="primary", width=140, disabled=True)
+        self.fb_info = pn.pane.Markdown("")
+        self._fb_entries = {}
+        self.fb_dir.param.watch(lambda e: self._guard(self._fb_show, e.new), "value")
+        self.fb_list.param.watch(lambda e: self._fb_select(), "value")
+        self.fb_up.on_click(lambda e: self._guard(self._fb_show, str(Path(self.fb_dir.value).expanduser().parent)))
+        self.fb_home.on_click(lambda e: self._guard(self._fb_show, str(Path.home())))
+        self.fb_enter.on_click(lambda e: self._guard(self._fb_open))
+        self.fb_load.on_click(lambda e: self._guard(self._fb_open))
+        self.fb_cancel = W.Button(name="Cancel", button_type="default", width=90)
+        self.fb_cancel.on_click(lambda e: setattr(self.fb_window, "open", False))
+        self.fb_window = pn.layout.Modal(
+            pn.pane.Markdown("**Choose a table** — click a folder and *Open folder* to look inside; click a file and "
+                             "*Load this file*. Only folders and tables that can be read are listed "
+                             "(" + ", ".join(TABLE_SUFFIXES) + ")."),
+            self.fb_dir, pn.Row(self.fb_up, self.fb_home), self.fb_list, self.fb_info, pn.Row(self.fb_enter, self.fb_load, self.fb_cancel),
+            open=False, show_close_button=True, background_close=True, width=640)
+        self.b_browse.on_click(lambda e: self._guard(self._fb_start))
         self.w_upload = W.FileInput(accept=".csv,.txt,.dat,.tsv,.npy,.npz,.h5,.hdf5,.fits", multiple=False)
         self.data_info = pn.pane.Markdown("")
         self.data_preview = pn.pane.DataFrame(None, max_rows=8, sizing_mode="stretch_width")
@@ -108,8 +145,13 @@ class App:
         self.w_upload.param.watch(lambda e: self._guard(self._load_upload), "value")
         tab_data = pn.Column(
             pn.pane.Markdown("**1. Data** — choose a table of points: rows are points, columns are features."),
-            self.w_example, self.b_example, pn.layout.Divider(), self.w_path, self.b_path, pn.layout.Divider(),
-            pn.pane.Markdown("Upload a file"), self.w_upload, self.data_info, self.data_preview)
+            self.w_example, self.b_example, pn.layout.Divider(),
+            pn.pane.Markdown("**Your own table** (a file on the machine that runs the GUI; it is read from the disk)"),
+            self.b_browse, pn.Row(self.w_path, pn.Column(pn.Spacer(height=18), self.b_path)),
+            pn.Card(pn.pane.Markdown("Only when the GUI runs on another machine than the browser: the file is sent "
+                                     "through the browser, which is slow and takes memory for large tables."),
+                    self.w_upload, title="Upload through the browser instead", collapsed=True, sizing_mode="stretch_width"),
+            self.data_info, self.data_preview, self.fb_window)
 
         # --- 2 features
         self.w_features = W.MultiChoice(name="Features to model", options=[], value=[])
@@ -135,7 +177,8 @@ class App:
                              "approximated by a flat patch of its own dimension (a segment for a curve, a piece of "
                              "plane for a surface). It has to be larger than the noise across the structures, and "
                              "small enough that a neighbourhood does not span their curvature or two separate "
-                             "structures. Tick *Scale r* under Layers to see it in the view."),
+                             "structures. Tick *Ball of the radius* under Layers to see its size in the view; in the "
+                             "later steps the ball takes the radius of the step that is open."),
             pn.Row(self.w_r, pn.Column(pn.Spacer(height=18), self.b_suggest)), pn.layout.Divider(),
             pn.pane.Markdown("**View**"), pn.Row(*self.w_ax), self.w_pca, self.w_colour)
 
@@ -182,7 +225,6 @@ class App:
         self._diffused = None        # (settings, state): the diffusion on which the density filter is previewed
         self._la_set = False         # the LAAT threshold was chosen on the slider (otherwise automatic, by Otsu's rule)
         self._preview = False        # the 3-D view shows the points that the current threshold keeps
-        self._ball = None            # (radius, label) of the ball drawn in the view
         self._radii_set = {}         # radii as last set by the program (defaults), to tell them from radii moved by hand
         self._radii_reset = {}       # radius -> (value, time) of the last reset, to undo a clipped value reported by the page
         for w in (self.w_f_min, self.w_la_thr):
@@ -244,7 +286,7 @@ class App:
             pn.pane.Markdown("**4. Dimensionality index** — local PCA in balls around each filtered and diffused "
                              "point gives it the dimension of the structure it lies on. The radius of the balls is "
                              "the scale at which the structures are taken to be locally linear (by default *r* of "
-                             "step 2); the ball in the view shows it. Wider smoothing gives fewer, "
+                             "step 2); tick the layer *Ball of the radius* to see it. Wider smoothing gives fewer, "
                              "larger structures; narrower smoothing keeps thin features. Where a dense structure "
                              "meets a sparse one, the dense one imposes its dimension on the neighbourhoods around "
                              "the junction: estimating the index on a thinned copy counters that while all points "
@@ -261,7 +303,8 @@ class App:
         self.w_minnodes = W.IntInput(name="Minimum nodes per graph (0 = automatic)", value=0, start=0)
         self.b_graph = W.Button(name="Extract graphs", button_type="primary")
         self.b_graph.on_click(lambda e: self._run_step(4))
-        self.graph_table = pn.pane.DataFrame(None, sizing_mode="stretch_width", index=False)
+        self.graph_table = pn.pane.DataFrame(None, sizing_mode="stretch_width", index=False,
+                                             styles={"max-height": "340px", "overflow-y": "auto"})   # scrolls with many graphs
         tab_graph = pn.Column(
             pn.pane.Markdown("**5. Graphs** — crawling grows a graph skeleton along each structure of the chosen "
                              "dimension; each node has at most 2j edges. The radius is the size of the local "
@@ -279,7 +322,7 @@ class App:
         self.w_bg = W.FloatSlider(name="Uniform background weight", start=0.0, end=0.9, step=0.05, value=0.0)
         self.b_agtm = W.Button(name="Fit density models", button_type="primary")
         self.b_agtm.on_click(lambda e: self._run_step(5))
-        self.agtm_info = pn.pane.Markdown("")
+        self.agtm_info = pn.pane.Markdown("", styles={"max-height": "260px", "overflow-y": "auto"})
         self.fig_agtm = pn.pane.Matplotlib(None, tight=True, dpi=90, sizing_mode="stretch_width")
         tab_agtm = pn.Column(
             pn.pane.Markdown("**6. Abstract GTM** — a mixture of manifold-aligned Gaussians is fitted on every "
@@ -289,39 +332,33 @@ class App:
             self.agtm_info, self.fig_agtm)
 
         # --- 7 explore
+        def tip(widget, text):
+            """A widget with its explanation behind a "?" that opens on hovering or clicking."""
+            if "description" in widget.param:
+                widget.description = text
+                return widget
+            return pn.Row(widget, W.TooltipIcon(value=text), margin=0)
+
         self.w_manifold = W.Select(name="Manifold", options={"All": -1}, value=-1)
         self.w_quantity = W.Select(name="Quantity", options=["curvature"], value="curvature")
         self.fig_explore = pn.pane.Matplotlib(None, tight=True, dpi=90, sizing_mode="stretch_width")
-        self.dl_model = W.FileDownload(callback=self._dl_model, filename="manydream_model.pkl", label="Download fitted model",
-                                       button_type="default")
-        self.dl_script = W.FileDownload(callback=self._dl_script, filename="manydream_session.py",
-                                        label="Download Python script", button_type="default")
-        self.dl_labels = W.FileDownload(callback=self._dl_labels, filename="manydream_labels.csv",
-                                        label="Download per-point results (CSV)", button_type="default")
-        self.dl_summary = W.FileDownload(callback=self._dl_summary, filename="manydream_summary.png",
-                                         label="Download summary figure", button_type="default")
-        self.dl_skeleton = W.FileDownload(callback=self._dl_skeleton, filename="manydream_skeleton.zip",
-                                          label="Download skeletons: nodes and edges (CSV)", button_type="default")
-        self.dl_member = W.FileDownload(callback=self._dl_membership, filename="manydream_membership.csv",
-                                        label="Download membership probabilities (CSV)", button_type="default")
-        self.dl_viewer = W.FileDownload(callback=self._dl_viewer, filename="manydream_viewer.html",
-                                        label="Download interactive viewer (HTML)", button_type="primary")
+        self.md_explore = pn.pane.Markdown("")
         self.w_manifold.param.watch(lambda e: self._guard(self._explore), "value")
         self.w_quantity.param.watch(lambda e: self._guard(self._explore), "value")
-        # the two 1-DREAM views of a filament
-        self.w_sv_auto = W.Checkbox(name="Produce both views as soon as a filament is selected", value=True)
-        self.w_sv_vals = W.MultiChoice(name="Profile: quantities to show (columns of the table)", options=[], value=[], max_items=3)
-        self.w_sv_fvals = W.MultiChoice(name="Frames: quantities to show (columns of the table)", options=[], value=[], max_items=3)
+        # the two 1-DREAM views of a filament: each has its settings directly above its figure, over the 3-D view
+        self.w_sv_auto = W.Checkbox(name="Draw both views as soon as a filament is selected", value=True)
+        self.w_sv_vals = W.MultiChoice(name="Quantities", options=[], value=[], max_items=3, width=300)
+        self.w_sv_fvals = W.MultiChoice(name="Quantities", options=[], value=[], max_items=3, width=300)
         self._sv_silent = False
-        self.w_sv_rmax = W.FloatInput(name="Profile: largest distance from the core", value=0.1, start=1e-12, width=260)
-        self.w_sv_nrad = W.IntSlider(name="Profile: radial bins", start=5, end=40, value=19)
-        self.b_sv_prof = W.Button(name="Bi-dimensional profile", button_type="primary")
+        self.w_sv_rmax = W.FloatInput(name="Largest distance from the core", value=0.1, start=1e-12, width=200)
+        self.w_sv_nrad = W.IntSlider(name="Radial bins", start=5, end=40, value=19, width=170)
+        self.b_sv_prof = W.Button(name="Redraw the profile", button_type="primary", width=160)
         self.fig_sv_prof = pn.pane.Matplotlib(None, tight=True, dpi=90, sizing_mode="stretch_width")
-        self.w_sv_side = W.FloatInput(name="Frames: side of the plane", value=0.2, start=1e-12, width=260)
-        self.w_sv_up = W.IntSlider(name="Frames: points inserted between centres", start=0, end=10, value=5)
-        self.w_sv_thick = W.FloatInput(name="Frames: half thickness of the slab (0 = automatic)", value=0.0, start=0.0, width=260)
-        self.b_sv_frames = W.Button(name="Co-moving frames", button_type="primary")
-        self.w_sv_frame = W.IntSlider(name="Frame", start=0, end=1, value=0, visible=False)
+        self.w_sv_side = W.FloatInput(name="Side of the plane", value=0.2, start=1e-12, width=150)
+        self.w_sv_up = W.IntSlider(name="Points inserted between centres", start=0, end=10, value=5, width=200)
+        self.w_sv_thick = W.FloatInput(name="Half thickness of the slab (0 = automatic)", value=0.0, start=0.0, width=250)
+        self.b_sv_frames = W.Button(name="Recompute the frames", button_type="primary", width=170)
+        self.w_sv_frame = W.IntSlider(name="Frame (position along the filament)", start=0, end=1, value=0, visible=False)
         self.fig_sv_frame = pn.pane.Matplotlib(None, tight=True, dpi=80, sizing_mode="stretch_width")
         self.dl_sv_movie = W.FileDownload(callback=self._dl_frames_movie, filename="comoving_frames.mp4",
                                           label="Download the frames as a movie", button_type="default", visible=False)
@@ -332,41 +369,118 @@ class App:
         self.w_sv_vals.param.watch(lambda e: self._guard(self._sv_auto, "profile"), "value")
         self.w_sv_fvals.param.watch(lambda e: self._guard(self._sv_auto, "frames"), "value")
         self.w_sv_frame.param.watch(lambda e: self._guard(self._sv_show_frame), "value_throttled")
+        tip(self.w_manifold, "All: every fitted structure, with the convergence of their fits. One structure: it alone is "
+                             "shown in the 3-D view, and the figure below shows a quantity on it.")
+        tip(self.w_quantity, "What the figure below shows on the selected structure: its curvature, or the mean of a column "
+                             "of the table. For a 1-D structure it is drawn against the position along it; for a higher "
+                             "dimension, on the graph unfolded in its own dimension.")
+        below = pn.Row(self.w_sv_vals, self.w_sv_rmax, tip(self.w_sv_nrad, "Number of bins in the distance from the core, "
+                       "between 0 and the largest distance. More bins: finer, but noisier."),
+                       pn.Column(pn.Spacer(height=18), self.b_sv_prof))
+        tip(self.w_sv_vals, "Columns of the table (up to three) whose mean is shown in every cell of the profile. The first "
+                            "panel always shows the number of points.")
+        tip(self.w_sv_rmax, "How far from the core of the filament the profile reaches, in the units of the data. It starts "
+                            "at the scale r.")
+        tip(self.b_sv_prof, "The profile is redrawn by itself when its quantities change; press this after changing the "
+                            "largest distance or the bins.")
+        frames_row = pn.Row(self.w_sv_fvals, self.w_sv_side, tip(self.w_sv_up, "Planes added between two consecutive nodes of "
+                            "the filament: more gives a smoother walk and takes longer."), self.w_sv_thick,
+                            pn.Column(pn.Spacer(height=18), self.b_sv_frames))
+        tip(self.w_sv_fvals, "Columns of the table (up to three) shown on the plane, next to the density of points and the "
+                             "fitted model.")
+        tip(self.w_sv_side, "Side of the square plane perpendicular to the filament, in the units of the data. It starts at "
+                            "twice the scale r.")
+        tip(self.w_sv_thick, "Points closer to the plane than this are shown on it. 0 chooses it from the spacing of the "
+                             "planes. Increase it when the planes hold few points.")
+        tip(self.b_sv_frames, "The frames are recomputed by themselves when their quantities change; press this after "
+                              "changing the side, the inserted points or the thickness.")
+        self.sv_profile_card = pn.Card(
+            pn.pane.Markdown("Each quantity against the position along the filament (horizontal) and the distance from "
+                             "its core (vertical)."), below, self.fig_sv_prof,
+            title="Bi-dimensional profile of the selected filament", collapsible=True, sizing_mode="stretch_width")
+        self.sv_frames_card = pn.Card(
+            pn.pane.Markdown("The quantities, the density of points and the fitted model on a plane perpendicular to the "
+                             "filament; the slider moves the plane along it."), frames_row, self.sv_info,
+            self.w_sv_frame, self.fig_sv_frame,
+            self.dl_sv_movie, title="Co-moving frames of the selected filament", collapsible=True, sizing_mode="stretch_width")
         self.sv_box = pn.Column(
-            pn.pane.Markdown("**Views of a filament (1-DREAM)** — for a 1-D manifold. The *bi-dimensional profile* "
-                             "shows each quantity against the position along the filament and the distance from its "
-                             "core. The *co-moving frames* show the quantities, the point density and the fitted "
-                             "model on a plane perpendicular to the filament, moved along it. Each view has its own "
-                             "choice of quantities; with the box ticked, both are drawn when a filament is selected "
-                             "and redrawn when its quantities change. The buttons redraw after changing the other "
-                             "settings."),
-            self.w_sv_auto,
-            self.w_sv_vals, pn.Row(self.w_sv_rmax, self.w_sv_nrad), self.b_sv_prof, pn.layout.Divider(),
-            self.w_sv_fvals, pn.Row(self.w_sv_side, self.w_sv_up), self.w_sv_thick, self.b_sv_frames, self.sv_info, self.dl_sv_movie,
-            pn.pane.Markdown("*The figures appear on the right, above the 3-D view.*"), visible=False)
-        # the figures of the filament views are wide: they go above the 3-D view
-        self.sv_figures = pn.Column(self.fig_sv_prof, self.w_sv_frame, self.fig_sv_frame, sizing_mode="stretch_width", visible=False)
-        tab_exp = pn.Column(
-            pn.pane.Markdown("**7. Explore & export** — select a manifold to isolate it in the view. For 1-D "
-                             "manifolds the quantity is shown along the filament, for higher dimensions on the "
-                             "unfolded graph."),
-            self.w_manifold, self.w_quantity, self.fig_explore, self.sv_box, pn.layout.Divider(),
-            pn.pane.Markdown("The **interactive viewer** is a single HTML page that opens in any browser, without "
-                             "this app: the data and the structures in 3-D, each structure's unfolded graph, all "
-                             "structures together, outliers by percentile or threshold for several criteria, and "
-                             "the columns you did not model as colours. Building it takes up to a few minutes."),
-            self.dl_viewer, self.dl_script, self.dl_model, self.dl_labels, self.dl_member, self.dl_skeleton, self.dl_summary)
+            pn.pane.Markdown("**Views of a filament (1-DREAM)** — this structure is 1-D, so two more views are available. "
+                             "They are on the right, above the 3-D view, each with its own settings directly above its "
+                             "figure."),
+            tip(self.w_sv_auto, "Ticked: both views are drawn when a filament is selected and redrawn when their quantities "
+                                "change. Unticked: nothing is computed until a button is pressed (useful for large data)."),
+            visible=False)
+        self.sv_figures = pn.Column(self.sv_profile_card, self.sv_frames_card, sizing_mode="stretch_width", visible=False)
 
-        self.tabs = pn.Tabs(*[(f"{k + 1}. {n}", t) for k, (n, t) in enumerate(zip(
-            STEPS, [tab_data, tab_feat, tab_pre, tab_dim, tab_graph, tab_agtm, tab_exp]))],
-            tabs_location="left", dynamic=False, width=560)
+        # downloads through the browser, each with what it contains, and saving to a folder for large data
+        self.exports = {
+            "viewer": ("manydream_viewer.html", "Interactive viewer (HTML)",
+                       "One page that opens in any browser without this app: the data and the structures in 3-D, every "
+                       "structure's unfolded graph, all structures together, outliers, and the columns that were not "
+                       "modelled as colours. Building it can take a few minutes."),
+            "script": ("manydream_session.py", "Python script",
+                       "The session as code: running it repeats these steps with these settings on the same table."),
+            "model": ("manydream_model.pkl", "Fitted model (pickle)",
+                      "The fitted learner, to load again in Python with pickle.load: the graphs, the density models and "
+                      "the data."),
+            "labels": ("manydream_labels.csv", "Per-point results (CSV)",
+                       "One row per point: whether the filter kept it, its dimensionality index, the structure it belongs "
+                       "to (-1: none), and the modelled features."),
+            "membership": ("manydream_membership.csv", "Membership probabilities (CSV)",
+                           "One row per point: the probability that it belongs to each structure and to the background."),
+            "skeleton": ("manydream_skeleton.zip", "Skeletons: nodes and edges (CSV)",
+                         "For every structure, the positions of the nodes of its graph and the list of its edges."),
+            "summary": ("manydream_summary.png", "Summary figure (PNG)",
+                        "One figure with the data, the dimensionality index, the graphs and the fitted models."),
+        }
+        rows = []
+        for key, (fname, label, text) in self.exports.items():
+            dl = W.FileDownload(callback=lambda key=key: self._download(key), filename=fname, label=label, width=300,
+                                button_type="primary" if key == "viewer" else "default")
+            setattr(self, {"membership": "dl_member"}.get(key, f"dl_{key}"), dl)
+            rows.append(pn.Column(dl, pn.pane.Markdown(text, margin=(-6, 10, 6, 10), styles={"font-size": "12px", "color": "#52514e"},
+                                                       width=400), margin=0))
+        self.w_out = W.TextInput(name="Folder on this machine", value=str(Path.cwd() / "manydream_output"))
+        self.w_out_what = W.CheckBoxGroup(options={v[1]: k for k, v in self.exports.items()}, value=list(self.exports))
+        self.w_viewer_max = W.IntInput(name="Viewer: at most this many points (0 = all)", value=0, start=0, step=50000, width=260)
+        tip(self.w_viewer_max, "The size of the viewer page and the memory to build and to open it grow with the number of "
+                               "points. With a limit, the page shows a random sample of the points; the structures are "
+                               "fitted on all of them.")
+        self.b_save = W.Button(name="Save the ticked items to the folder", button_type="primary")
+        self.b_save.on_click(lambda e: self._guard(self._save_to_folder))
+        self.save_info = pn.pane.Markdown("")
+        tab_exp = pn.Column(
+            pn.pane.Markdown("**7. Explore & export** — select a manifold to isolate it in the view. The figure below "
+                             "shows a quantity on it: along the filament for a 1-D manifold, on the unfolded graph for "
+                             "higher dimensions."),
+            self.w_manifold, self.w_quantity, self.md_explore, self.fig_explore, self.sv_box, pn.layout.Divider(),
+            pn.pane.Markdown("**Download** — each button builds one file and hands it to the browser."), *rows,
+            pn.layout.Divider(),
+            pn.pane.Markdown("**Large data: save to a folder instead** — the files are written directly to the disk of "
+                             "the machine that runs the GUI, one after the other. Nothing passes through the browser, "
+                             "which is what takes most memory in a download."),
+            self.w_out, self.w_out_what, self.w_viewer_max, self.b_save, self.save_info)
+
+        # every step keeps to the width of the left column, so that nothing runs under the 3-D view
+        def fit(obj):
+            if isinstance(obj, (pn.pane.Markdown, pn.pane.Alert)) and obj.width is None:
+                obj.sizing_mode = "stretch_width"
+            for child in getattr(obj, "objects", []) if isinstance(obj, pn.layout.ListPanel) else []:
+                fit(child)
+
+        steps = [tab_data, tab_feat, tab_pre, tab_dim, tab_graph, tab_agtm, tab_exp]
+        for t in steps:
+            t.width = 450
+            fit(t)
+        self.tabs = pn.Tabs(*[(f"{k + 1}. {n}", t) for k, (n, t) in enumerate(zip(STEPS, steps))],
+            tabs_location="left", dynamic=False, width=590)
         self.tabs.param.watch(lambda e: self._guard(self._on_tab), "active")
 
         self.w_layers = W.CheckBoxGroup(name="Layers", options=LAYERS, value=["Raw data"], inline=True)
         self.w_layers.param.watch(lambda e: self._guard(self.refresh_view), "value")
         self.view_holder = pn.Column(pn.pane.Markdown("*The 3-D view appears here once data are loaded.*"),
                                      sizing_mode="stretch_width", min_height=640)
-        self.summary = pn.pane.Markdown("", sizing_mode="stretch_width")
+        self.summary = pn.pane.Markdown("", sizing_mode="stretch_width", styles={"max-height": "420px", "overflow-y": "auto"})
         self.backend_note = pn.pane.Markdown("", styles={"color": "#52514e", "font-size": "11px"})
         self.w_az = W.IntSlider(name="Azimuth", start=-180, end=180, step=5, value=35, width=220)
         self.w_el = W.IntSlider(name="Elevation", start=-85, end=85, step=5, value=25, width=220)
@@ -466,6 +580,51 @@ class App:
         A, names = manydream.io.load_table(path)
         self._set_table(A, names, path.name)
 
+    # ------------------------------------------------------------------ the window in which a file is chosen
+    def _fb_start(self):
+        start = Path(self.w_path.value.strip()).expanduser() if self.w_path.value.strip() else Path(self.fb_dir.value)
+        self._fb_show(str(start.parent if start.is_file() else start))
+        self.fb_window.open = True
+
+    def _fb_show(self, folder: str):
+        """List the folders and the readable tables of ``folder``."""
+        d = Path(str(folder).strip() or ".").expanduser()
+        if not d.is_dir():
+            d = d.parent if d.parent.is_dir() else Path.cwd()
+        d = d.resolve()
+        try:
+            items = sorted(d.iterdir(), key=lambda p: p.name.lower())
+        except PermissionError:
+            self.fb_info.object = f"*No permission to read {d}.*"
+            return
+        dirs = [p for p in items if p.is_dir() and not p.name.startswith(".")]
+        files = [p for p in items if p.is_file() and p.suffix.lower() in TABLE_SUFFIXES]
+        self._fb_entries = {f"[folder]  {p.name}": p for p in dirs}
+        self._fb_entries.update({f"{p.name}    ({_size(p)})": p for p in files})
+        if str(d) != self.fb_dir.value:
+            self.fb_dir.value = str(d)                     # comes back here once, with the same folder
+        names = list(self._fb_entries)
+        self.fb_list.param.update(options=names, value=names[0] if names else None)
+        self._fb_count = f"{len(dirs)} folder{'s' if len(dirs) != 1 else ''}, {len(files)} table{'s' if len(files) != 1 else ''}"
+        self._fb_select()                                  # the first entry is highlighted: the buttons act on it
+
+    def _fb_select(self):
+        p = self._fb_entries.get(self.fb_list.value)
+        self.fb_load.disabled = p is None or not p.is_file()
+        self.fb_enter.disabled = p is None or not p.is_dir()
+        self.fb_info.object = getattr(self, "_fb_count", "") + (f" · selected: `{p.name}`" if p is not None else "")
+
+    def _fb_open(self):
+        p = self._fb_entries.get(self.fb_list.value)
+        if p is None:
+            raise ValueError("click a folder or a file in the list first")
+        if p.is_dir():
+            self._fb_show(str(p))
+            return
+        self.w_path.value = str(p)
+        self.fb_window.open = False
+        self._load_path()
+
     def _load_upload(self):
         if not self.w_upload.value:
             return
@@ -526,7 +685,6 @@ class App:
             return
         if self.w_r.value and self.w_r.value > 0 and self.w_r.value != self.learner.r:
             self.learner.set_params(r=float(self.w_r.value))
-            self._ball = None                              # before the radii are reset, so that none of them claims the ball
             self._reset_radii(float(self.w_r.value))
             self._update_status()
             self._guard(self.refresh_view)
@@ -696,8 +854,6 @@ class App:
                                        value=float(np.round(np.log10(auto), 2)))
             self._la_set = True
         self._scores = dict(kind=kind, values=v, points=P, mean=float(v.mean()), **extra)
-        name = "w_f_rad" if kind == "density" else "w_la_rad"
-        self._ball = (float(getattr(self, name).value), RADII[name][1])
         self._show_threshold()
         self._say("Diffusion done and scores computed. Move the threshold in 3b: the view shows the diffused points "
                   "that are kept. Then apply the threshold." if kind == "density" else
@@ -748,21 +904,22 @@ class App:
             self._preview = True
             self.refresh_view()
 
+    def _ball_now(self):
+        """(radius, label) of the ball for the step that is open: the radius that this step sets."""
+        tab, name = self.tabs.active, None
+        if tab == 2:
+            on_filter = self.pre_tabs.active == self._filter_tab
+            name = ({"density": "w_f_rad", "laat": "w_la_rad"}.get(self.w_filt.value) if on_filter
+                    else {"saf": "w_saf_h", "mbms": "w_mb_rad"}.get(self.w_diff.value))
+        elif tab in (3, 4, 5):
+            name = {3: "w_idx_r", 4: "w_gr_r", 5: "w_ag_r"}[tab]
+        if name is None:
+            return float(self.learner.r), "scale r"
+        return float(getattr(self, name).value), RADII[name][1]
+
     def _on_radius(self, name: str):
-        """A radius was moved: draw a ball of that radius in the view."""
-        if self.X is None:
-            return
-        value = float(getattr(self, name).value)
-        want, when, _ = self._radii_reset.get(name, (None, 0.0, None))
-        if self._clipped_by_page(name, value) or (want is not None and time.monotonic() - when < 5.0 and abs(value - want) < 1e-12):
-            return                                         # the page settling after a reset, not a radius moved by hand
-        showing = self._ball is not None and self._ball[1] == RADII[name][1]
-        if not showing and abs(value - self._radii_set.get(name, np.nan)) < 1e-12:
-            return                                         # the page echoing a value set by the program, not a radius moved by hand
-        self._ball = (value, RADII[name][1])
-        if "Scale r" not in self.w_layers.value:
-            self.w_layers.value = list(self.w_layers.value) + ["Scale r"]      # triggers the redraw
-        else:
+        """A radius was moved: if the ball is shown, redraw it. The ball is switched on and off by the user only."""
+        if self.X is not None and BALL in self.w_layers.value:
             self.refresh_view()
 
     def _on_pre_tab(self):
@@ -771,6 +928,8 @@ class App:
             self.refresh_view()
         elif self._scores is not None and self.pre_tabs.active == self._filter_tab and not self._preview:
             self._show_threshold()
+        elif BALL in self.w_layers.value:
+            self.refresh_view()
 
     @staticmethod
     def _as_spec(steps):
@@ -896,6 +1055,8 @@ class App:
     def _on_tab(self):
         if self.tabs.active == 6:
             self._explore()
+        elif self.X is not None and (BALL in self.w_layers.value or self._preview):
+            self.refresh_view()                            # the ball takes the radius of the step; the preview belongs to step 3
 
     def _explore(self):
         L = self.learner
@@ -908,7 +1069,8 @@ class App:
         if self.sv_box.visible != is_curve or getattr(self, "_sv_for", None) != k:
             self.sv_box.visible, self._sv_for, self._sv_frames = is_curve, k, None
             self.fig_sv_prof.object = self.fig_sv_frame.object = None
-            self.w_sv_frame.visible = self.dl_sv_movie.visible = self.sv_figures.visible = False
+            self.w_sv_frame.visible = self.dl_sv_movie.visible = False
+            self.sv_figures.visible = is_curve
             self.sv_info.object = ""
             if is_curve:
                 passive = [c for c in self.columns if c not in self.feature_names]
@@ -919,14 +1081,18 @@ class App:
                 self._sv_silent = False
                 self._sv_auto("both")
         if k is None or k < 0:
+            self.w_quantity.disabled = True
+            self.md_explore.object = "*All structures: convergence of the fits. Select one structure to see a quantity on it.*"
             self._fig(self.fig_explore, viz.plot_loglik(L, figsize=(6, 3.4)))
             return
+        self.w_quantity.disabled = False
         m = L.manifolds_[k]
         if m.agtm is None:
             self.fig_explore.object = None
             return
         q = self.w_quantity.value
         vals = None if q == "curvature" else self.table[:, self.columns.index(q)]
+        self.md_explore.object = (f"*{q} along the filament*" if m.dim == 1 else f"*{q} on the unfolded graph*")
         if m.dim == 1:
             fig = viz.plot_profile(m, self.X if vals is not None else None, vals, label=q, figsize=(6, 3.2))
         elif vals is None:
@@ -957,7 +1123,8 @@ class App:
         if which in ("both", "frames") and self.w_sv_fvals.value:
             self._sv_compute_frames()
         if which == "both":
-            self._say("Both views of the filament are drawn above the 3-D view; move the slider to walk along it.", "success")
+            self._say("Both views of the filament are drawn above the 3-D view, each under its settings; move the slider "
+                      "to walk along it.", "success")
 
     def _sv_profile(self):
         from manydream import streamviz as sv
@@ -1078,8 +1245,8 @@ class App:
                     sc.lines(f"graph {k}", v(g.nodes), g.edges, c, 2.5)
                 if "AGTM (fitted graph)" in on and fitted and it.agtm is not None:
                     sc.lines(f"AGTM {k}", v(it.agtm.means_), g.edges, c if "Graphs" not in on else "#0b0b0b", 2.5)
-        if "Scale r" in on and L is not None:
-            rad, what = self._ball if self._ball is not None else (float(L.r), "scale r")
+        if BALL in on and L is not None:
+            rad, what = self._ball_now()
             sc.sphere(f"{what} = {rad:g}", self._ball_centre(v(self.X[sub(len(self.X))]), rad, sc.flat), rad)
         if not sc.layers:
             sc.points("raw data", v(self.X[sub(len(self.X))]), "#b9b8b2", 1.5, 0.3)
@@ -1100,21 +1267,51 @@ class App:
             raise ValueError("run all steps first")
         return self.learner
 
-    def _dl_model(self):
-        return io.BytesIO(pickle.dumps(self._need_fit(), protocol=pickle.HIGHEST_PROTOCOL))
+    def _write(self, key: str, path: Path) -> Path:
+        """Write one export to ``path`` (a file) and return the file written. Everything goes to the disk directly."""
+        import matplotlib.pyplot as plt
 
-    def _dl_labels(self):
-        L = self._need_fit()
-        head = ",".join(["row", "kept", "dim_index", "manifold"] + self.feature_names)
-        kept = np.zeros(len(self.X), int)
-        kept[L.preprocess_.indices] = 1
-        buf = io.StringIO()
-        cols = np.column_stack([np.arange(len(self.X)), kept, L.dim_index_, L.labels_])
-        np.savetxt(buf, np.column_stack([cols, self.table[:, [self.columns.index(f) for f in self.feature_names]]]),
-                   delimiter=",", header=head, comments="", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
-        return io.BytesIO(buf.getvalue().encode())
+        from manydream import results
 
-    def _dl_viewer(self):
+        L, path = self._need_fit() if key != "script" else self.learner, Path(path)
+        if key == "script":
+            if L is None:
+                raise ValueError("load a data set first")
+            path.write_text(self.script(), encoding="utf-8")
+        elif key == "model":
+            with open(path, "wb") as fh:
+                pickle.dump(L, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        elif key == "labels":
+            kept = np.zeros(len(self.X), int)
+            kept[L.preprocess_.indices] = 1
+            head = ",".join(["row", "kept", "dim_index", "manifold"] + self.feature_names)
+            feats = self.table[:, [self.columns.index(f) for f in self.feature_names]]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(head + "\n")
+                for a in range(0, len(self.X), 200_000):          # in blocks: no second copy of the table
+                    z = slice(a, a + 200_000)
+                    np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z]]),
+                               delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
+        elif key == "membership":
+            path = Path(results.save_membership(L, path))
+        elif key == "skeleton":
+            import zipfile
+
+            with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for f in results.save_skeleton(L, Path(tmp) / "skeleton"):
+                    z.write(f, f.name)
+        elif key == "summary":
+            v = self._view()
+            fig = viz.plot_summary(L, names=self.feature_names, **(dict(projection="pca") if v.basis is not None else dict(axes=v.axes)))
+            fig.savefig(path, format="png", dpi=150)
+            plt.close(fig)
+        elif key == "viewer":
+            self._write_viewer(path)
+        else:
+            raise KeyError(key)
+        return path
+
+    def _write_viewer(self, path: Path):
         """Standalone HTML viewer of the session: one global model built on the graphs that were found."""
         from manydream.hierarchy import HierarchicalAGTM
         from manydream.viewer import export_viewer
@@ -1130,44 +1327,50 @@ class App:
             H.add_children(graphs)
         H.detections_ = [{"level": 2, "parent": "root", "r": float(L.r), "learner": L, "region": np.arange(len(self.X))}]
         extra = {c: self.table[:, k] for k, c in enumerate(self.columns) if c not in self.feature_names}
+        export_viewer(path, self.X, {"GUI session": H}, names=self.feature_names, title="MANY-DREAM viewer", extra=extra,
+                      max_points=int(self.w_viewer_max.value or 0) or None)
+
+    def _download(self, key: str):
+        """One export for a download button: built in a temporary file, then handed to the browser."""
         with tempfile.TemporaryDirectory() as tmp:
-            out = export_viewer(Path(tmp) / "viewer.html", self.X, {"GUI session": H}, names=self.feature_names,
-                                title="MANY-DREAM viewer", extra=extra)
-            return io.BytesIO(out.read_bytes())
+            return io.BytesIO(self._write(key, Path(tmp) / self.exports[key][0]).read_bytes())
+
+    def _dl_model(self):
+        return self._download("model")
+
+    def _dl_labels(self):
+        return self._download("labels")
+
+    def _dl_viewer(self):
+        return self._download("viewer")
 
     def _dl_skeleton(self):
-        """Zip with the nodes and the edges of every fitted structure."""
-        import zipfile
-
-        from manydream import results
-
-        L = self._need_fit()
-        buf = io.BytesIO()
-        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in results.save_skeleton(L, Path(tmp) / "skeleton"):
-                z.write(f, f.name)
-        buf.seek(0)
-        return buf
+        return self._download("skeleton")
 
     def _dl_membership(self):
-        """Per point: probability of each structure and of the background."""
-        from manydream import results
-
-        L = self._need_fit()
-        with tempfile.TemporaryDirectory() as tmp:
-            return io.BytesIO(results.save_membership(L, Path(tmp) / "m.csv").read_bytes())
+        return self._download("membership")
 
     def _dl_summary(self):
-        import matplotlib.pyplot as plt
+        return self._download("summary")
 
-        v = self._view()
-        fig = viz.plot_summary(self._need_fit(), names=self.feature_names,
-                               **(dict(projection="pca") if v.basis is not None else dict(axes=v.axes)))
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=150)
-        plt.close(fig)
-        buf.seek(0)
-        return buf
+    def _save_to_folder(self):
+        """Write the ticked exports into the chosen folder of this machine, one after the other."""
+        if not self.w_out_what.value:
+            raise ValueError("tick at least one item to save")
+        if "script" not in self.w_out_what.value or len(self.w_out_what.value) > 1:
+            self._need_fit()
+        folder = Path(self.w_out.value.strip() or ".").expanduser()
+        folder.mkdir(parents=True, exist_ok=True)
+        done = []
+        for key in self.exports:
+            if key not in self.w_out_what.value:
+                continue
+            self._say(f"Saving: {self.exports[key][1]}…", "info")
+            t0 = time.time()
+            f = self._write(key, folder / self.exports[key][0])
+            done.append(f"- `{f.name}` ({_size(f)}, {time.time() - t0:.1f} s): {self.exports[key][2]}")
+            self.save_info.object = f"Saved in `{folder.resolve()}`:\n" + "\n".join(done)
+        self._say(f"Saved {len(done)} file{'s' if len(done) != 1 else ''} in {folder.resolve()}", "success")
 
     def script(self) -> str:
         """Python script reproducing the current session."""
@@ -1206,9 +1409,7 @@ class App:
         return "\n".join(lines)
 
     def _dl_script(self):
-        if self.learner is None:
-            raise ValueError("load a data set first")
-        return io.BytesIO(self.script().encode())
+        return self._download("script")
 
 
 def create_app(path: str | None = None, backend: str = "plotly", max_display: int = 40000):
