@@ -19,9 +19,9 @@ called `examm` before version 0.2; models saved under that name still load.
 
 ## Install
 
-Requirements: Git, Python 3.10 or newer, a C++17 compiler and CMake (on Ubuntu / WSL:
-`sudo apt install build-essential cmake`), and an internet connection for the download and the
-install. Once installed, everything runs offline.
+Requirements: Git, Python 3.10 or newer with its development headers, a C++17 compiler and CMake
+(on Ubuntu / WSL: `sudo apt install build-essential cmake python3-dev python3-venv`), and an
+internet connection for the download and the install. Once installed, everything runs offline.
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/MarcoCanducci/general-noisy-multi-manifold-learning.git
@@ -32,7 +32,7 @@ cd general-noisy-multi-manifold-learning && git sparse-checkout set python
 ```
 
 ```bash
-python -m venv venv && source venv/bin/activate && pip install "./python[gui]"
+python3 -m venv venv && source venv/bin/activate && pip install "./python[gui]"
 ```
 
 ```bash
@@ -41,8 +41,22 @@ manydream-gui
 
 The first two commands download only the Python package (about 90 MB instead of the whole
 repository, 1.6 GB). The third creates a virtual environment and installs the package with the GUI;
-on Windows, activate it with `venv\Scripts\activate` instead of `source venv/bin/activate`. The last
-opens the GUI in the browser: choose a built-in example in step 1 and run the steps in order.
+on Windows, use `python` instead of `python3` and activate with `venv\Scripts\activate` instead of
+`source venv/bin/activate`. The last opens the GUI in the browser: choose a built-in example in
+step 1 and run the steps in order.
+
+If something goes wrong:
+
+- `Could NOT find Python (missing: Development.Module)` during the install: the Python headers are
+  missing; `sudo apt install python3-dev`, then repeat the `pip install`.
+- `ensurepip is not available` when creating the environment: `sudo apt install python3-venv`.
+- `xdg-open: no method available` (or no window opens) when starting the GUI: the GUI is running,
+  but the system has no browser to open, as under WSL or on a remote machine. Leave it running and
+  open `http://localhost:5006` yourself: under WSL in the browser of Windows; on a remote machine
+  after `ssh -L 5006:localhost:5006 host` from your own computer. `manydream-gui --no-browser`
+  starts it without trying to open a browser.
+- Stop the GUI with Ctrl+C. Ctrl+Z only suspends it and keeps the port busy; end a suspended one
+  with `kill %1`.
 
 From an existing copy of the repository, `pip install ./python` installs the library alone; add
 `[viz]`, `[gui]` or `[all]` for the extras. Prebuilt manylinux wheels are produced by the `wheels`
