@@ -34,6 +34,19 @@ class Scene:
     layers: list = field(default_factory=list)
     labels: tuple = ("x", "y", "z")
     flat: bool = False
+    bounds: tuple | None = None       # (lo, hi): the axes keep this extent whatever layers are shown
+    camera: dict | None = None        # plotly camera to draw with (the one the user left), or None for the default
+
+    def extent(self):
+        """(lo, hi) of the axes: ``bounds`` widened to hold every layer, or the extent of the layers."""
+        lo = hi = None
+        if self.bounds is not None:
+            lo, hi = (np.asarray(b, float).copy() for b in self.bounds)
+        for layer in self.layers:
+            P = layer[2]
+            lo = P.min(0) if lo is None else np.minimum(lo, P.min(0))
+            hi = P.max(0) if hi is None else np.maximum(hi, P.max(0))
+        return lo, hi
 
     def points(self, name, xyz, color="#2a78d6", size=2.0, opacity=1.0):
         xyz = to_xyz(xyz)
@@ -105,6 +118,15 @@ def _plotly(scene: Scene, height: int):
     legend_title = f"{len(traces)} entries (scroll)" if len(traces) > 20 else ""
     axis = dict(backgroundcolor="white", gridcolor="#dddcd6", zerolinecolor="#dddcd6", color="#52514e")
     cam = dict(eye=dict(x=0, y=0, z=2.2), up=dict(x=0, y=1, z=0)) if scene.flat else None
+    if scene.camera:
+        cam = scene.camera
+    ranges = [None, None, None]
+    if scene.bounds is not None:
+        # fixed axes: the extent given, widened to hold everything drawn. Without this the axes follow the
+        # layers, and the same camera would look at another place after every change.
+        lo, hi = scene.extent()
+        pad = 0.02 * np.maximum(hi - lo, 1e-12)
+        ranges = [[float(lo[k] - pad[k]), float(hi[k] + pad[k])] for k in range(3)]
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="white",
                       # the legend is a narrow window of fixed height beside the plot: with many structures it
                       # scrolls (mouse wheel or its bar) instead of growing over the view
@@ -112,8 +134,9 @@ def _plotly(scene: Scene, height: int):
                                   font=dict(size=11), itemsizing="constant", bgcolor="rgba(255,255,255,0.9)",
                                   bordercolor="#dddcd6", borderwidth=1, title=dict(text=legend_title, font=dict(size=11))),
                       scene=dict(aspectmode="data", camera=cam, domain=dict(x=[0.0, 0.85], y=[0.0, 1.0]),
-                                 xaxis=dict(title=scene.labels[0], **axis), yaxis=dict(title=scene.labels[1], **axis),
-                                 zaxis=dict(title=scene.labels[2] if len(scene.labels) > 2 else "", **axis)),
+                                 xaxis=dict(title=scene.labels[0], range=ranges[0], **axis),
+                                 yaxis=dict(title=scene.labels[1], range=ranges[1], **axis),
+                                 zaxis=dict(title=scene.labels[2] if len(scene.labels) > 2 else "", range=ranges[2], **axis)),
                       uirevision="keep")
     return fig
 

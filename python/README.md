@@ -57,6 +57,10 @@ If something goes wrong:
   starts it without trying to open a browser.
 - Stop the GUI with Ctrl+C. Ctrl+Z only suspends it and keeps the port busy; end a suspended one
   with `kill %1`.
+- `RuntimeError: main thread is not in main loop` followed by `Tcl_AsyncDelete` and `Aborted`: an older
+  version drew its figures with the Tk window backend of matplotlib, which crashes inside the GUI server,
+  typically when going back to an earlier step. Update the package; as a stopgap start the GUI with
+  `MPLBACKEND=Agg manydream-gui`.
 
 From an existing copy of the repository, `pip install ./python` installs the library alone; add
 `[viz]`, `[gui]` or `[all]` for the extras. Prebuilt manylinux wheels are produced by the `wheels`
@@ -428,8 +432,15 @@ The steps expose the same choices as the library:
   reset when `r` changes. The radius of the graphs (`graph_radius`) and the radius within which points are
   attached to a graph for its density model (`agtm_radius`) start at the radius of the index and follow it
   until changed. Ticking the layer *Ball of the radius* draws a wire ball with the radius of the open step,
-  placed near the boundary of the data where there are fewest points, to compare with the structures. The
-  ball is shown only while that layer is ticked, on top of the other layers.
+  on top of the other layers, to compare with the structures. It is placed at the centre of the view (the
+  point the view turns around) when the layer is ticked and stays there: changing the radius resizes it in
+  place, turning the view leaves it where it is on the screen, and zooming enlarges it with the data, since
+  it is an object of that radius among the points. To move it, go to another place and tick the layer again.
+- **Keeping the view**: after rotating, zooming or moving the 3-D view it stays where it was left when a
+  parameter, a layer or a step changes, so one region can be followed through the changes; the axes keep
+  the extent of the whole data set. *Reset the view* shows the whole scene again, and unticking *Keep my
+  view when something changes* gives the whole scene after every change. Selecting one structure in the
+  last step still closes in on that structure.
 - **Dimensionality**: the radius of the neighbourhoods (`index_radius`), the smoothing width, estimating
   the index on a thinned copy of the data (`index_preprocess`), and the inverse-density weighting
   (`index_density_weight`). It works on the filtered and diffused points of step 3.

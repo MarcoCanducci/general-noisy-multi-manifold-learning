@@ -10,12 +10,19 @@ import traceback
 import warnings
 from pathlib import Path
 
-import numpy as np
+import matplotlib
 
-import manydream
-from manydream import datasets, viz
-from manydream.gui.scene import Scene, pyvista_available, render
-from manydream.preprocess import LAAT, MBMS, SAF, DensityFilter, DensityThin, Pipeline
+# The figures are drawn inside the server, never in a window. An interactive backend (Tk, Qt) must not be
+# used here: its figures are created and freed in the server's threads, which ends in "main thread is not in
+# main loop" and a crash. This has to be set before pyplot is imported anywhere.
+matplotlib.use("Agg")
+
+import numpy as np  # noqa: E402
+
+import manydream  # noqa: E402
+from manydream import datasets, viz  # noqa: E402
+from manydream.gui.scene import Scene, pyvista_available, render, to_xyz  # noqa: E402
+from manydream.preprocess import LAAT, MBMS, SAF, DensityFilter, DensityThin, Pipeline  # noqa: E402
 
 STEPS = ["Data", "Features", "Preprocess", "Dimensionality", "Graphs", "AGTM", "Explore & export"]
 STAGE_OF_STEP = {2: "preprocess", 3: "dimension", 4: "graphs", 5: "agtm"}
@@ -27,6 +34,31 @@ EXAMPLES = {
 }
 EXAMPLE_R = {"Three interlocked toroids (3-D)": 0.1, "Mixed manifolds D1 (3-D)": 0.1,
              "Three filaments (3-D)": 0.1, "3-torus (4-D)": 1.5}
+# Runs in the browser. While zooming with the wheel plotly reports the camera late (the one before the last
+# notch, or older when scrolling fast), so the server would redraw from a camera the user has already left.
+# This reports the camera actually shown once the wheel has been still for a moment.
+WHEEL_CAMERA_JS = """
+const find = (root) => { for (const e of root.querySelectorAll('*')) {
+    if (e.classList && e.classList.contains('js-plotly-plot')) return e;
+    if (e.shadowRoot) { const g = find(e.shadowRoot); if (g) return g; } } return null; };
+const gd = find(document);
+if (gd && !gd._manydreamWheel) {
+  gd._manydreamWheel = true;
+  let timer = null;
+  gd.addEventListener('wheel', () => {
+    clearTimeout(timer);
+    let last = '', sent = '';
+    const settle = () => {                      // the zoom glides on after the wheel stops: wait until it rests
+      const s = gd._fullLayout && gd._fullLayout.scene && gd._fullLayout.scene._scene;
+      if (!s || !window.Plotly) return;
+      const cam = s.getCamera(), now = JSON.stringify(cam.eye);
+      if (now !== last) { last = now; timer = setTimeout(settle, 200); return; }
+      if (now !== sent) { sent = now; window.Plotly.relayout(gd, {'scene.camera': cam}); timer = setTimeout(settle, 700); }
+    };
+    timer = setTimeout(settle, 250);
+  }, {passive: true, capture: true});
+}
+"""
 BALL = "Ball of the radius"      # layer: a wire ball with the radius of the step that is open
 LAYERS = ["Raw data", "Kept points (noisy)", "Diffused points", "Dimensionality index", "Graphs",
           "Attached points", "AGTM (fitted graph)", BALL]
@@ -513,13 +545,35 @@ class App:
         self.w_zoom = W.FloatSlider(name="Zoom", start=0.5, end=6.0, step=0.1, value=1.0, width=220)
         for w in (self.w_az, self.w_el, self.w_zoom):
             w.param.watch(lambda e: self._guard(self.refresh_view), "value_throttled")
+        self._cams, self._ball_at, self._frame = {}, {}, None
+        self.w_keep_view = W.Checkbox(name="Keep my view when something changes", value=True)
+        self.b_reset_view = W.Button(name="Reset the view", button_type="default", width=120)
+        self.b_reset_view.on_click(lambda e: self._guard(self._reset_view))
+        self.w_keep_view.param.watch(lambda e: self._guard(self.refresh_view), "value")
+        self.view_row = pn.Row(
+            self.w_keep_view, W.TooltipIcon(value=(
+                "Ticked: after rotating, zooming or moving the 3-D view, it stays where you left it when a parameter, a "
+                "layer or a step changes, so one region can be followed through the changes. The axes keep the extent "
+                "of the whole data set. Unticked: every change shows the whole scene again. Reset the view goes back "
+                "to the whole scene once.")), self.b_reset_view, visible=self.backend != "pyvista")
         self.cam_row = pn.Row(self.w_az, self.w_el, self.w_zoom, visible=self.backend == "pyvista")
-        right = pn.Column(pn.Row(pn.pane.Markdown("**Layers**"), self.w_layers), self.cam_row, self.sv_figures, self.view_holder,
+        right = pn.Column(pn.Row(pn.pane.Markdown("**Layers**"), self.w_layers), self.view_row, self.cam_row, self.sv_figures, self.view_holder,
                           self.backend_note, self.summary, sizing_mode="stretch_width")
         self.root = pn.Column(
             pn.Row(pn.pane.Markdown("## MANY-DREAM — noisy multi-manifold learning"), pn.Spacer(), self.spinner),
             self.status, self.alert, pn.Row(self.tabs, right, sizing_mode="stretch_width"),
             sizing_mode="stretch_width")
+        # a figure that a pane no longer shows is closed: otherwise pyplot keeps every figure ever drawn
+        def close_old(event):
+            import matplotlib.pyplot as plt
+            from matplotlib.figure import Figure
+
+            if isinstance(event.old, Figure) and event.old is not event.new:
+                plt.close(event.old)
+
+        for pane in vars(self).values():
+            if isinstance(pane, pn.pane.Matplotlib):
+                pane.param.watch(close_old, "object")
         self._update_status()
 
     def layout(self):
@@ -572,6 +626,8 @@ class App:
 
     # ------------------------------------------------------------------ data
     def _set_table(self, A, names, source, r=None):
+        self._cams.clear()                                 # another data set: another view
+        self._ball_at.clear()
         A = np.asarray(A, float)
         ok = np.isfinite(A).all(1)
         dropped = int((~ok).sum())
@@ -1230,19 +1286,39 @@ class App:
             axes = list(range(min(3, len(feats))))
         return viz.View(self.X, axes=axes, names=feats)
 
-    @staticmethod
-    def _ball_centre(V, rad: float, flat: bool):
-        """Where to draw the ball in the view: near the boundary of the data, where there are fewest points,
-        so that it does not hide them. ``V`` are the viewed coordinates of the raw data."""
-        V = np.asarray(V, float)[:, : (2 if flat else 3)]
-        lo, hi = V.min(0), V.max(0)
-        pad = np.minimum(1.2 * rad, 0.45 * (hi - lo))
-        levels = [np.array([lo[k] + pad[k], 0.5 * (lo[k] + hi[k]), hi[k] - pad[k]]) for k in range(V.shape[1])]
-        grid = np.stack(np.meshgrid(*levels, indexing="ij"), -1).reshape(-1, V.shape[1])
-        grid = grid[np.arange(len(grid)) != len(grid) // 2]            # not the middle of the box
-        near = [(np.linalg.norm(V - c, axis=1) < 1.5 * rad).sum() for c in grid]
-        c = grid[int(np.argmin(near))]                                 # ties: the first, so the place does not jump
-        return c if not flat else np.r_[c, 0.0]
+    def _ball_place(self, sc):
+        """Where the ball is drawn: at the centre of the view, the point the camera turns around, taken when
+        the layer is ticked and kept from then on. Changing the radius then resizes the ball in place, turning
+        the view leaves it where it is on the screen, and zooming enlarges it with the data, since it is an
+        object of that radius among the points."""
+        at = self._ball_at.get(self._frame)
+        if at is None:
+            lo, hi = sc.extent()
+            pad = 0.02 * np.maximum(hi - lo, 1e-12)
+            lo, hi = lo - pad, hi + pad
+            at = 0.5 * (lo + hi)
+            cam = (self._cams.get(self._frame) or {}).get("center") if self.w_keep_view.value else None
+            if cam and sc.bounds is not None:
+                # plotly's scene coordinates: the box of the axes, scaled so that its sides have geometric mean 1
+                span = np.maximum(hi - lo, 1e-12)
+                live = span > 1e-9 * span.max()
+                g = float(np.exp(np.log(span[live]).mean()))
+                at = np.clip(at + g * np.array([cam.get(k, 0.0) for k in "xyz"], float), lo, hi)
+            if sc.flat:
+                at[2] = 0.0
+            self._ball_at[self._frame] = at
+        return at
+
+    def _on_camera(self, event):
+        """Remember the camera the user set by rotating, zooming or panning the 3-D view."""
+        cam = (event.new or {}).get("scene.camera")
+        if cam and getattr(self, "_frame", None) is not None:
+            self._cams[self._frame] = cam
+
+    def _reset_view(self):
+        self._cams.clear()
+        self._ball_at.clear()
+        self.refresh_view()
 
     def refresh_view(self):
         if self.X is None:
@@ -1251,11 +1327,21 @@ class App:
         on = set(self.w_layers.value)
         sc = Scene(labels=tuple(v.labels), flat=v.ndim == 2)
         rng = np.random.default_rng(0)
+        # the view the user left is kept through every change: the axes keep the extent of the whole data set,
+        # and the camera is the one they last set for these axes
+        V = to_xyz(v(self.X))
+        sc.bounds = (V.min(0), V.max(0))
+        self._frame = (tuple(v.labels), sc.flat)
+        if self.w_keep_view.value:
+            sc.camera = self._cams.get(self._frame)
 
         def sub(n):
             return np.sort(rng.choice(n, self.max_display, replace=False)) if n > self.max_display else np.arange(n)
 
         focus = self.w_manifold.value if (L is not None and L._done >= 4 and self.w_manifold.value is not None) else -1
+        if focus >= 0 and self.tabs.active == 6:           # one structure isolated: the axes close in on it
+            sc.bounds, self._frame = None, self._frame + ("one structure",)
+            sc.camera = self._cams.get(self._frame) if self.w_keep_view.value else None
         preview = self._preview and self._scores is not None and self.tabs.active == 2
         if preview:                                   # only the points that the threshold keeps, coloured by their score
             scv = self._scores
@@ -1299,7 +1385,9 @@ class App:
                     sc.lines(f"AGTM {k}", v(it.agtm.means_), g.edges, c if "Graphs" not in on else "#0b0b0b", 2.5)
         if BALL in on and L is not None:
             rad, what = self._ball_now()
-            sc.sphere(f"{what} = {rad:g}", self._ball_centre(v(self.X[sub(len(self.X))]), rad, sc.flat), rad)
+            sc.sphere(f"{what} = {rad:g}", self._ball_place(sc), rad)
+        else:
+            self._ball_at.pop(self._frame, None)          # ticked again later: placed at the centre of the view then
         if not sc.layers:
             sc.points("raw data", v(self.X[sub(len(self.X))]), "#b9b8b2", 1.5, 0.3)
         pane, used = render(sc, self.backend, pane=getattr(self, "_pane", None),
@@ -1307,6 +1395,9 @@ class App:
         if pane is not getattr(self, "_pane", None):
             self._pane = pane
             self.view_holder[:] = [pane]
+            if "relayout_data" in pane.param:
+                pane.param.watch(self._on_camera, "relayout_data")
+                pane.jscallback(relayout_data=WHEEL_CAMERA_JS)
         shown = min(len(self.X), self.max_display)
         self.backend_note.object = (
             f"3-D renderer: {used}" + (" (drag to rotate, scroll to zoom)" if used == "plotly" else

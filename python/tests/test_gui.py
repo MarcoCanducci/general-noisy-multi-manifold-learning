@@ -6,7 +6,7 @@ import pytest
 pn = pytest.importorskip("panel")
 pytest.importorskip("plotly")
 
-from manydream.gui.app import App, suggest_radius  # noqa: E402
+from manydream.gui.app import BALL, App, suggest_radius  # noqa: E402
 from manydream.gui.scene import Scene, render  # noqa: E402
 
 
@@ -270,13 +270,26 @@ def test_radii_of_graphs_and_density_models_and_ball_placement(app):
     assert L.stale_stages == ("graphs", "agtm")
     a.tabs.active = 4
     assert a._ball_now() == (a.w_gr_r.value, "radius of the graphs")
-    # the ball is drawn near the boundary of the data, where there are few points
-    V = a._view()(a.X)
-    c = a._ball_centre(V, a.w_gr_r.value, False)
-    lo, hi = V.min(0), V.max(0)
-    assert ((c >= lo) & (c <= hi)).all() and (np.minimum(c - lo, hi - c).min() <= 1.3 * a.w_gr_r.value)
-    near = (np.linalg.norm(V - c, axis=1) < a.w_gr_r.value).sum()
-    assert near <= np.median([(np.linalg.norm(V - p, axis=1) < a.w_gr_r.value).sum() for p in V[::500]])
+    # the ball sits at the centre of the view from the moment its layer is ticked: a radius resizes it in place
+    from manydream.gui.scene import Scene, to_xyz
+    V = to_xyz(a._view()(a.X))
+    a.w_layers.value = a.w_layers.value + [BALL]
+    at = a._ball_at[a._frame].copy()
+    assert np.allclose(at, 0.5 * (V.min(0) + V.max(0)))
+    a.w_gr_r.value = 1.4 * r
+    assert np.allclose(a._ball_at[a._frame], at)
+    a._cams[a._frame] = {"eye": {"x": 1, "y": 1, "z": 1}, "center": {"x": 0.2, "y": 0.0, "z": 0.0}}   # the user moved the view
+    a.refresh_view()
+    assert np.allclose(a._ball_at[a._frame], at)                         # placed once: it does not follow
+    a.w_layers.value = [x for x in a.w_layers.value if x != BALL]
+    a.w_layers.value = a.w_layers.value + [BALL]                         # ticked again: at the centre of the view now
+    assert a._ball_at[a._frame][0] > at[0] and np.allclose(a._ball_at[a._frame][1:], at[1:])
+    sc = Scene(bounds=(V.min(0), V.max(0)))
+    assert np.allclose(sc.extent()[0], V.min(0))
+    a._reset_view()
+    assert np.allclose(a._ball_at[a._frame], at) and not a._cams
+    a.w_layers.value = [x for x in a.w_layers.value if x != BALL]
+    a.w_gr_r.value = 1.1 * r
     a.w_idx_r.value = r
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -323,3 +336,18 @@ def test_saving_to_a_folder(app, tmp_path):
     a._save_to_folder()
     assert (tmp_path / "out" / "manydream_viewer.html").stat().st_size > small       # all points against a sample
     assert a.alert.alert_type == "success" and "manydream_viewer.html" in a.save_info.object
+
+
+def test_figures_never_use_a_window_and_are_closed(app):
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    assert matplotlib.get_backend().lower() == "agg"        # an interactive backend crashes in the server's threads
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        app._run_step_impl(3)
+        before = len(plt.get_fignums())
+        for _ in range(3):                                  # going back to a step and running it again
+            app._run_step_impl(3)
+    assert len(plt.get_fignums()) <= before
+
