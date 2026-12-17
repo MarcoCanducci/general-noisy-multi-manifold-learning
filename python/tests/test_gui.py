@@ -379,3 +379,28 @@ def test_view_keeps_camera_proportions_and_projection(app):
     a._reset_view()
     assert not a._cams and not a._zooms and a._pane.object.layout.scene.camera.eye.y is None
 
+
+
+def test_filament_network_with_repeated_crawling_and_bridging(tmp_path):
+    a = App()
+    a.w_example.value = "Filament network, sparse ends (3-D)"
+    a._load_example()
+    assert a.w_runs.value == 1 and a.w_bridge.value == 0                     # the single run stays the default
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for step in (2, 3, 4):
+            a._run_step_impl(step)
+        single = sum(g.n_nodes for gs in a.learner.graphs_.values() for g in gs)
+        a.w_runs.value, a.w_bridge.value = 10, 3.0
+        for step in (4, 5):
+            a._run_step_impl(step)
+    L = a.learner
+    assert L.n_runs == 10 and L.bridge == 3.0
+    assert sum(g.n_nodes for gs in L.graphs_.values() for g in gs) > 1.4 * single
+    assert max(int(m.graph.degree.max()) for m in L.manifolds_) >= 3           # a graph with a junction went through AGTM
+    assert "n_runs=10, bridge=3.0" in a.script()
+    k = next(i for i, m in enumerate(L.manifolds_) if m.dim == 1 and m.agtm is not None)
+    a.w_manifold.value = k
+    a._explore()                                                               # the explore step copes with a branched filament
+    assert len(a._dl_viewer().getvalue()) > 1000
+    assert len(a._dl_labels().getvalue().decode().splitlines()) == len(a.X) + 1
