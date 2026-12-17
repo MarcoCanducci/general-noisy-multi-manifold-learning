@@ -116,7 +116,11 @@ class MultiManifoldLearner:
     graphs_ : dict dim -> list of ManifoldGraph
     manifolds_ : list of Manifold
     model_ : MultiManifoldModel (None if no manifold was found)
-    labels_ : (n_samples,) index of the manifold each input point is attached to (-1 = none)
+    labels_ : (n_samples,) index of the manifold each input point is attached to (-1 = none).
+        Manifolds are numbered by dimension, then by decreasing number of attached points. A point
+        within ``agtm_radius`` of the nodes of several graphs gets the one whose model, weighted by
+        its share of the points, gives it the highest density; a point the filter removed, or
+        farther than that radius from every graph, gets -1.
     timings_ : dict stage -> seconds
     """
 
@@ -307,7 +311,10 @@ class MultiManifoldLearner:
                         model = AGTM(g, **params).fit(pre.noisy[g.points])
                     notes = [str(w.message) for w in caught]
                 self.manifolds_.append(Manifold(j, g, model, pre.indices[g.points], notes))
-        self.manifolds_.sort(key=lambda m: (m.dim, -m.n_points))
+        # the number of a structure, everywhere (labels_, membership, skeleton, viewer): by dimension, then from
+        # the one with most attached points to the one with fewest. A graph too small for a density model has no
+        # points labelled with it and comes last, so that the numbers of the fitted ones have no gaps.
+        self.manifolds_.sort(key=lambda m: (m.agtm is None, m.dim, -m.n_points))
         fitted = [m for m in self.manifolds_ if m.agtm is not None]
         self.model_ = None
         self.labels_ = np.full(len(self.X_), -1, dtype=int)
