@@ -31,9 +31,10 @@ EXAMPLES = {
     "Mixed manifolds D1 (3-D)": lambda: datasets.make_d1(random_state=0),
     "Three filaments (3-D)": lambda: datasets.make_filaments(random_state=0),
     "3-torus (4-D)": lambda: datasets.make_torus3(random_state=0),
+    "Filament network, sparse ends (3-D)": lambda: datasets.make_filament_network(random_state=0),
 }
 EXAMPLE_R = {"Three interlocked toroids (3-D)": 0.1, "Mixed manifolds D1 (3-D)": 0.1,
-             "Three filaments (3-D)": 0.1, "3-torus (4-D)": 1.5}
+             "Three filaments (3-D)": 0.1, "3-torus (4-D)": 1.5, "Filament network, sparse ends (3-D)": 0.1}
 # Runs in the browser. While zooming with the wheel plotly reports the camera late (the one before the last
 # notch, or older when scrolling fast), so the server would redraw from a camera the user has already left.
 # This reports the camera actually shown once the wheel has been still for a moment.
@@ -335,6 +336,20 @@ class App:
         self.w_eta = W.FloatSlider(name="Step size eta (x radius)", start=0.3, end=1.0, step=0.05, value=0.75)
         self.w_beta = W.FloatSlider(name="Merge tolerance beta (x radius)", start=0.1, end=0.7, step=0.05, value=0.4)
         self.w_minnodes = W.IntInput(name="Minimum nodes per graph (0 = automatic)", value=0, start=0)
+        self.w_runs = W.IntInput(
+            name="Crawling runs (1 = single run)", value=1, start=1, end=200, description=(
+                "One run of crawling depends on the random order of its starting points: a crawl that starts "
+                "badly stays short, is discarded, and its points are not visited again. With more runs the "
+                "crawling is repeated with other starting orders and graphs that partly overlap are merged "
+                "into one. Use about 10 when structure is missing or changes from run to run. Crawling only."))
+        self.w_bridge = W.FloatInput(
+            name="Bridge gaps up to (x radius, 0 = off)", value=0.0, start=0.0, end=10.0, step=0.5, description=(
+                "A crawl stops where the points thin out; what lies beyond a gap is often shorter than the "
+                "minimum number of nodes and is lost. With a value above 0 the short pieces are kept and a "
+                "free end of a graph is joined to the nearest node ahead of it in another piece, up to this "
+                "distance; the minimum number of nodes is applied afterwards. About 2 closes the gaps of "
+                "sparsely sampled filaments; larger values start to join separate structures. For "
+                "filaments (dimension 1). Crawling only."))
         self.b_graph = W.Button(name="Extract graphs", button_type="primary")
         self.b_graph.on_click(lambda e: self._run_step(4))
         self.graph_table = pn.pane.DataFrame(None, sizing_mode="stretch_width", index=False,
@@ -344,7 +359,8 @@ class App:
                              "dimension; each node has at most 2j edges. The radius is the size of the local "
                              "neighbourhoods in which the crawling fits a flat patch; it starts at the radius of "
                              "the dimensionality index and can be changed here."),
-            self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.b_graph, self.graph_table)
+            self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.w_runs, self.w_bridge,
+            self.b_graph, self.graph_table)
 
         # --- 6 agtm
         self.w_eps = W.IntSlider(name="Basis spacing epsilon (hops)", start=1, end=6, value=1)
@@ -1048,7 +1064,8 @@ class App:
             agtm_radius=float(self.w_ag_r.value),
             index_preprocess=self._as_spec(self._index_steps()), index_density_weight=bool(self.w_idx_weight.value),
             graph=self.w_graph.value, dims=sorted(int(j) for j in self.w_dims.value), eta=self.w_eta.value,
-            beta=self.w_beta.value, min_nodes=self.w_minnodes.value or None, epsilon=self.w_eps.value,
+            beta=self.w_beta.value, min_nodes=self.w_minnodes.value or None,
+            n_runs=int(self.w_runs.value or 1), bridge=float(self.w_bridge.value or 0.0), epsilon=self.w_eps.value,
             background=self.w_bg.value,
             agtm_params=dict(max_iter=self.w_iter.value, on_degenerate=self.w_degen.value, zeta_bounds=zb))
 
@@ -1562,7 +1579,8 @@ class App:
             fn = {"Three interlocked toroids (3-D)": "make_three_toroids(scale=0.6, random_state=0)",
                   "Mixed manifolds D1 (3-D)": "make_d1(random_state=0)",
                   "Three filaments (3-D)": "make_filaments(random_state=0)",
-                  "3-torus (4-D)": "make_torus3(random_state=0)"}[self.source]
+                  "3-torus (4-D)": "make_torus3(random_state=0)",
+                  "Filament network, sparse ends (3-D)": "make_filament_network(random_state=0)"}[self.source]
             load = f"table = manydream.datasets.{fn}.X\ncolumns = {self.columns!r}"
         else:
             load = f"table, columns = manydream.io.load_table({self.source!r})  # adjust the path"
@@ -1580,7 +1598,7 @@ class App:
             f"    graph_radius={p['graph_radius']!r}, agtm_radius={p['agtm_radius']!r},",
             f"    index_preprocess=index_preprocess, index_density_weight={p['index_density_weight']!r},",
             f"    graph={p['graph']!r}, dims={p['dims']!r}, eta={p['eta']!r}, beta={p['beta']!r}, "
-            f"min_nodes={p['min_nodes']!r},",
+            f"min_nodes={p['min_nodes']!r}, n_runs={p['n_runs']!r}, bridge={p['bridge']!r},",
             f"    epsilon={p['epsilon']!r}, background={p['background']!r},",
             f"    agtm_params={p['agtm_params']!r},".replace("inf", "np.inf"),
             "    random_state=0,", ").fit(X)", "", "print(learner.summary())",

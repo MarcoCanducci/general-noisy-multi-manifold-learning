@@ -98,3 +98,66 @@ def test_graph_helpers(rng):
     assert len(parts) == 2 and all(p.n_nodes == g.n_nodes and p.n_edges == g.n_edges for p in parts)
     assert np.isclose(g.total_length(), g.edge_lengths.sum())
     assert abs(g.total_length() - 2 * np.pi) < 0.2
+
+
+def _recovered(graphs, data, r):
+    from scipy.spatial import cKDTree
+    on = data.X[data.label > 0]
+    nodes = np.vstack([g.nodes for g in graphs]) if graphs else np.full((1, 3), 1e9)
+    return (cKDTree(nodes).query(on)[0] < r).mean()
+
+
+def test_aggregate_graphs_merges_overlap_and_branches():
+    from manydream.crawling import ManifoldGraph, aggregate_graphs
+    line = lambda a, b, n: np.linspace(a, b, n)                                    # noqa: E731
+    chain = lambda n: np.c_[np.arange(n - 1), np.arange(1, n)]                     # noqa: E731
+    a = ManifoldGraph(line([0, 0, 0], [2, 0, 0], 21), chain(21), 1)                 # spacing 0.1
+    b = ManifoldGraph(line([1.52, 0.01, 0], [3.52, 0.01, 0], 21), chain(21), 1)     # overlaps the end of a
+    c = ManifoldGraph(line([1.0, 0.02, 0], [1.0, 1.0, 0], 11), chain(11), 1)        # branches off the middle of a
+    far = ManifoldGraph(line([0, 5, 0], [0.2, 5, 0], 3), chain(3), 1)               # separate and short
+    out = aggregate_graphs([far, c, b, a], 0.1, min_nodes=4)
+    assert len(out) == 1
+    g = out[0]
+    assert g.n_edges == g.n_nodes - 1 and g.degree.max() == 3                      # one tree with one junction
+    assert g.edge_lengths.max() < 0.2
+    assert np.ptp(g.nodes[:, 0]) > 3.4 and np.ptp(g.nodes[:, 1]) > 0.9
+    assert 21 + 10 + 14 <= g.n_nodes <= 21 + 11 + 17                               # repeated nodes are not doubled
+    assert len(aggregate_graphs([a, a, a], 0.1)) == 1 and aggregate_graphs([a, a], 0.1)[0].n_nodes == 21
+    assert len(aggregate_graphs([far, a], 0.1, min_nodes=1)) == 2
+    # a gap of 0.3 ahead of the end of a is bridged; a piece running beside it is not; one arriving at it is
+    ahead = ManifoldGraph(line([2.3, 0, 0], [2.6, 0, 0], 4), chain(4), 1)
+    side = ManifoldGraph(line([2.0, 0.3, 0], [2.3, 0.3, 0], 4), chain(4), 1)
+    arriving = ManifoldGraph(line([1.0, 0.3, 0], [1.0, 0.6, 0], 4), chain(4), 1)
+    t = aggregate_graphs([a, arriving], 0.1, bridge=0.35)
+    assert len(t) == 1 and t[0].degree.max() == 3
+    assert len(aggregate_graphs([a, ahead], 0.1)) == 2
+    j = aggregate_graphs([a, ahead], 0.1, bridge=0.35)
+    assert len(j) == 1 and j[0].n_nodes == 25 and j[0].meta["n_bridges"] == 1
+    assert len(aggregate_graphs([a, ahead], 0.1, bridge=0.25)) == 2
+    assert len(aggregate_graphs([a, side], 0.1, bridge=0.35)) == 2
+
+
+def test_repeated_crawling_and_bridging_recover_a_sparse_filament_network():
+    import manydream
+    data = manydream.datasets.make_filament_network(random_state=0)
+    assert (data.label > 0).sum() > 1500 and len(data.names) > 10
+    r, rec = 0.1, {}
+    for key, kw in {"one": {}, "ten": dict(n_runs=10), "bridged": dict(n_runs=10, bridge=2.0)}.items():
+        res = []
+        for seed in (0, 1):
+            L = manydream.MultiManifoldLearner(r=r, dims=[1], random_state=seed, **kw).set_data(data.X).run("graphs")
+            res.append(_recovered(L.graphs_[1], data, r))
+        rec[key] = res
+    assert max(rec["one"]) < 0.7                                    # the example is hard for a single run
+    assert min(rec["ten"]) >= max(rec["one"]) - 1e-9                # repeating never recovers less than the best single run
+    assert abs(rec["ten"][0] - rec["ten"][1]) <= abs(rec["one"][0] - rec["one"][1]) + 0.05
+    assert min(rec["bridged"]) > 0.9
+    L.run("agtm")                                                   # AGTM is fitted on the merged graphs
+    assert (L.labels_[data.label > 0] >= 0).mean() > 0.8 and (L.labels_[data.label == 0] >= 0).mean() < 0.05
+    # the defaults are the single run: same graphs as before
+    D = L.preprocess_.diffused[L.dim_result_.index == 1]
+    g1 = multi_manifold_crawl(D, r, 1, random_state=3)
+    g2 = multi_manifold_crawl(D, r, 1, random_state=3, n_runs=1, bridge=0.0)
+    assert [g.n_nodes for g in g1] == [g.n_nodes for g in g2] and all(np.array_equal(a.nodes, b.nodes) for a, b in zip(g1, g2))
+    with pytest.raises(ValueError):
+        multi_manifold_crawl(D, r, 1, n_runs=0)

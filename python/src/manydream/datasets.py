@@ -15,7 +15,7 @@ from ._util import as_points, build_tree, rng_from
 __all__ = [
     "parabolic_arm", "spiral", "s_shape", "hyperbolic_cap", "torus", "mobius", "ball", "torus3",
     "circle", "sphere_bump", "noisy_sample", "background", "d1_ground_truth", "make_d1", "make_three_toroids",
-    "make_torus3", "make_filaments", "Dataset",
+    "make_torus3", "make_filaments", "make_filament_network", "Dataset",
 ]
 
 T1 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=float)
@@ -234,3 +234,50 @@ def make_filaments(density=3e5, noise_ratio=1.0, radius=0.03, random_state=None)
     c = circle(8000, 0.45, 3, rng) @ T1.T + [1.7, 0.9, 0.5]
     f3 = noisy_sample(c, radius, density, rng)
     return _assemble([f1, f2, f3], [1, 1, 1], ["parabola", "spiral", "circle"], noise_ratio, 0.15, rng)
+
+
+def make_filament_network(n_junctions=7, n_free=4, end_density=0.1, density=6e4, noise_ratio=1.0, radius=0.03,
+                          curvature=0.25, size=3.0, random_state=None) -> Dataset:
+    """Curved 1-D filaments joined in a network, each thinning out towards its ends.
+
+    ``n_junctions`` points are placed in a box of side ``size``; every one is joined to its two
+    nearest neighbours by a curved filament, and ``n_free`` more filaments leave a junction and
+    end freely. Along every filament the density of points falls from ``density`` in the middle
+    to ``end_density * density`` at both ends, so the filaments are faintest where they meet and
+    where they stop. ``curvature`` is the sideways bulge of a filament as a share of its length.
+    This is a test for the extraction of graphs: structures that are connected, bent, and partly
+    close to the density at which crawling stops. Label ``k >= 1`` is the k-th filament.
+
+    With the defaults and ``r = 0.1`` a single run of crawling recovers a little over half of
+    the filaments and which parts depends on the random seed; see ``n_runs`` and ``bridge`` of
+    :class:`manydream.MultiManifoldLearner`. A higher ``density`` (3e5) makes it an easy case.
+    """
+    from scipy.spatial import cKDTree
+
+    rng = rng_from(random_state)
+    J = np.empty((0, 3))
+    while len(J) < n_junctions:                      # junctions that are not too close to each other
+        c = rng.uniform(0, size, 3) * [1.0, 1.0, 0.5]
+        if len(J) == 0 or np.linalg.norm(J - c, axis=1).min() > 0.28 * size:
+            J = np.vstack([J, c])
+    D = np.linalg.norm(J[:, None] - J[None], axis=2) + np.eye(len(J)) * 1e9
+    pairs = sorted({tuple(sorted((a, int(b)))) for a in range(len(J)) for b in np.argsort(D[a])[:2]})
+    ends = [(J[a], J[b]) for a, b in pairs]
+    for _ in range(n_free):                          # filaments with one free end
+        a = J[rng.integers(len(J))]
+        u = rng.normal(size=3)
+        ends.append((a, a + 0.3 * size * rng.uniform(0.7, 1.2) * u / np.linalg.norm(u)))
+    parts = []
+    for a, b in ends:
+        L = np.linalg.norm(b - a)
+        u = np.cross(b - a, rng.normal(size=3))
+        ctrl = 0.5 * (a + b) + 2.0 * curvature * L * rng.uniform(0.5, 1.0) * u / np.linalg.norm(u)
+        t = np.linspace(0, 1, max(int(400 * L / radius / 10), 200))[:, None]
+        G = (1 - t) ** 2 * a + 2 * t * (1 - t) * ctrl + t ** 2 * b          # a bent line from a to b
+        P = noisy_sample(G, radius, density, rng)
+        where = t[cKDTree(G).query(P)[1], 0] if len(P) else np.zeros(0)     # position along the filament
+        keep = rng.uniform(size=len(P)) < end_density + (1 - end_density) * np.sin(np.pi * where)
+        parts.append(P[keep])
+    names = [f"filament {k + 1}" for k in range(len(parts))]
+    return _assemble(parts, [1] * len(parts), names, noise_ratio, 0.15, rng)
+

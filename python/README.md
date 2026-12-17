@@ -198,8 +198,43 @@ Steps can be registered by name with `manydream.preprocess.register` or through 
 | `smooth_factor` | 1.0 | Spatial smoothing radius of the dimensionality index, in units of `r`. |
 | `eta`, `beta` | 0.75, 0.4 | Crawling step size and merge tolerance, in units of `r`. |
 | `min_nodes` | `4 j + 4` | Smaller graphs are discarded. |
+| `n_runs` | 1 | Number of crawling runs. With more than one, crawling is repeated with other random starting orders and graphs that partly overlap are merged ([below](#structure-missed-by-crawling)). |
+| `bridge` | 0 | In units of `r`. Above 0, a free end of a graph is joined to the nearest node ahead of it in another piece within this distance, and short pieces are kept until then ([below](#structure-missed-by-crawling)). |
 | `epsilon` | 1 | Spacing, in hops, of the AGTM basis-function centres. |
 | `agtm_params` | – | Passed to `AGTM`: `max_iter`, `tol`, `zeta_bounds`, `on_degenerate`, ... |
+
+### Structure missed by crawling
+
+Crawling can leave out structure that is visibly in the data, for two separate reasons.
+
+1. **The random starting points.** A crawl that starts at an unlucky place stays below `min_nodes`
+   and is discarded, and the points it used are not visited again, so what is left of that structure
+   may be too short as well. Which parts are lost changes with `random_state`. `n_runs=10` repeats
+   the crawling with ten starting orders and merges the result (`crawling.aggregate_graphs`): the
+   graphs are taken from the largest to the smallest, nodes closer than `eta * r` to a node already
+   accepted are dropped as repetitions, and the new part of a graph is joined to the accepted graph
+   where it continues or branches off it. Merged graphs can have junctions; AGTM handles them.
+2. **Where a crawl stops.** A step needs `min_points` points within `r` of the new node. Along a
+   filament that thins out, one gap ends the crawl, and the stretch behind the gap is often shorter
+   than `min_nodes` and is dropped. Lowering `min_nodes` keeps these stretches as separate graphs.
+   `bridge=2` keeps them and joins every free end to the nearest node ahead of it (within 45° of the
+   direction of arrival) in another piece, up to `2 r` away; `min_nodes` is applied after joining.
+   Larger values start to connect structures across empty space, so check the graphs.
+
+`datasets.make_filament_network()` is a test case for both: curved filaments joined in a network,
+each fading to a tenth of its density at the ends. With `r = 0.1`, measured over six seeds as the
+share of filament points within `r` of a graph node:
+
+| `n_runs` | `bridge` | recovered | between seeds |
+|---|---|---|---|
+| 1 | 0 | 0.53 – 0.59 | different pieces each time |
+| 10 | 0 | 0.59 – 0.63 | nearly the same |
+| 1 | 2 | 0.95 – 0.96 | nearly the same |
+| 10 | 2 | 0.96 | the same |
+
+0.96 is all that survives the preprocessing and the dimensionality index in this example. Both
+settings default to the single run of the paper, and both apply to `graph="crawl"` only. See
+`examples/06_filament_network.py`.
 
 ### Hierarchical model and outliers
 
@@ -479,10 +514,13 @@ off-screen OpenGL library (`sudo apt install libosmesa6`).
 - `examples/walkthrough.ipynb` – the whole methodology step by step, with figures.
 - `examples/01_three_toroids.py`, `02_mixed_manifolds_D1.py`, `03_torus3_in_4d.py`,
   `04_filaments_1d.py`.
+- `examples/06_filament_network.py` – connected filaments with sparse ends: a single crawling run
+  compared with repeated crawling and bridged gaps.
 - `benchmarks/bench.py` – time per stage. On 4 cores: about 20 s for the 105 000-point data set D1
   and 25 s for 315 000 points, most of it in the AGTM fit.
 
-`manydream.datasets` generates the paper's data sets (`make_d1`, `make_three_toroids`, `torus3`, ...).
+`manydream.datasets` generates the paper's data sets (`make_d1`, `make_three_toroids`, `torus3`, ...)
+and `make_filament_network`, a network of filaments with sparse ends.
 
 ## Differences from the paper and the MATLAB code
 
