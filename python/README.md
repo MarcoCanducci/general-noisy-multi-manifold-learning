@@ -325,10 +325,48 @@ for b in results.iter_membership(learner, top=3):            # the same, in memo
 ```
 
 `layout="wide"` has one column per structure; `"compact"` has `structure_1, p_1, ...` for the
-most probable structures of every point (-1 and 0 where there are fewer) and the log density,
-so its size does not depend on the number of structures. The default is wide up to 50
+most probable structures of every point (-1 and 0 where there are fewer), the log density and
+`p_other`, so its size does not depend on the number of structures. The default is wide up to 50
 structures and compact above. On 300,000 points with 1,958 filaments the compact file is
 21 MB against 1.2 GB for the full table, and writing either takes about 0.2 GB of memory.
+
+**How many structures to keep per point.** The compact file keeps `top` structures per point
+(3 by default). A point inside one filament needs one; a point where several structures meet
+needs more. The column `p_other` is the probability on the structures that were *not* written,
+so the file itself says whether `top` was enough:
+
+```python
+results.save_membership(learner, "m.csv", layout="compact", top=3)
+print(results.check_compact_membership("m.csv"))
+# {'max_p_other': 0.0, 'points_above': 0, 'points': 300000, 'top': 3}   -> nothing was lost
+# if 'points_above' is not 0: write it again with a larger top
+```
+
+In the GUI (step 7, *Explore & export*):
+
+1. Under *Membership probabilities (CSV)*, set *Layout of the membership file* to *Compact*
+   (above 50 structures *Automatic* already chooses it). The line below shows the expected size.
+2. Set *Compact: structures kept per point* (3 to start with).
+3. At the bottom of the step, tick *Membership probabilities (CSV)*, choose the folder and
+   press *Save the ticked items to the folder*. For large data use this rather than the
+   download button: the file goes to the disk directly.
+4. Read the **Check** line that appears next to the saved file. "Nothing was lost" means the
+   number was enough. Otherwise it says how many points have probability on structures that
+   were not written: raise the number of step 2 and save again.
+
+**How structures are numbered.** Everywhere (`learner.labels_`, the `manifold` column of the
+per-point file, the membership file, the skeletons, the viewer) structure `k` is
+`learner.manifolds_[k]`: ordered by dimension first (all 1-D, then 2-D, ...), and within a
+dimension from the one with most attached points to the one with fewest. The number says nothing
+about position. In the per-point file a point gets the number of a structure if the filter kept
+it and it lies within the radius of the density models (`agtm_radius`) of that structure's
+graph; if it is that close to several, it gets the one whose model, weighted by its share of
+the points, gives it the highest density. All other points get -1. This is a hard assignment
+without a background; the membership file is the soft version, for all points, with a
+background, so the two can differ for points at the edge of a structure.
+
+Reading the file: `structure` is the most probable structure of the point (-1: background),
+`p_on_structure` = 1 - `p_background`, and `p_1 + p_2 + ... + p_other = p_on_structure`.
 
 ## Views of one-dimensional manifolds (1-DREAM)
 

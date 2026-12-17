@@ -425,7 +425,11 @@ class App:
                       "the data."),
             "labels": ("manydream_labels.csv", "Per-point results (CSV)",
                        "One row per point: whether the filter kept it, its dimensionality index, the structure it belongs "
-                       "to (-1: none), and the modelled features."),
+                       "to (-1: none), and the modelled features. Structures are numbered by dimension, then from the "
+                       "one with most points to the one with fewest: the same numbers as in the *Manifold* list above, "
+                       "the membership file and the skeletons. A point near several structures gets the one whose "
+                       "model gives it the highest density; a point the filter removed, or farther from every graph "
+                       "than the radius of step 6, gets -1."),
             "membership": ("manydream_membership.csv", "Membership probabilities (CSV)",
                            "One row per point: the structure it most probably belongs to, the probability that it is on "
                            "a structure and that it is background, then the probabilities per structure in the layout "
@@ -443,14 +447,23 @@ class App:
             rows.append(pn.Column(dl, pn.pane.Markdown(text, margin=(-6, 10, 6, 10), styles={"font-size": "12px", "color": "#52514e"},
                                                        width=400), margin=0))
         self.w_member = W.Select(name="Layout of the membership file", width=300, value="auto", options={
-            "Automatic (full up to 50 structures)": "auto", "Compact: the 3 most probable structures": "compact",
+            "Automatic (full up to 50 structures)": "auto", "Compact: the most probable structures": "compact",
             "Full table: one column per structure": "wide"})
         tip(self.w_member, "Full table: one column per structure; the file grows with points x structures and nearly all of "
-                           "its cells are zero. Compact: for every point the 3 most probable structures and their "
-                           "probabilities, with the log density; its size does not depend on the number of structures. "
+                           "its cells are zero. Compact: for every point its most probable structures (as many as set below) "
+                           "and their probabilities, with the log density; its size does not depend on the number of "
+                           "structures. "
                            "Either way the file is computed and written a block of points at a time.")
+        self.w_member_top = W.IntInput(name="Compact: structures kept per point", value=3, start=1, end=50, width=300)
+        tip(self.w_member_top, "How many of its most probable structures are written for every point (structure_1, p_1, "
+                               "structure_2, p_2, ...). A point at a crossing of several structures needs more than one "
+                               "inside a single filament. The column p_other of the file is the probability on the "
+                               "structures that were not written: if it is 0 everywhere, nothing was lost. After saving "
+                               "to the folder, the list of saved files reports its largest value; if it is not "
+                               "negligible, raise this number and save again.")
+        self.w_member_top.param.watch(lambda e: self._guard(self._export_notes), "value")
         self.member_note = pn.pane.Markdown("", margin=(-4, 10, 6, 10), styles={"font-size": "12px", "color": "#52514e"}, width=400)
-        rows.insert(list(self.exports).index("membership") + 1, pn.Column(self.w_member, self.member_note, margin=0))
+        rows.insert(list(self.exports).index("membership") + 1, pn.Column(self.w_member, self.w_member_top, self.member_note, margin=0))
         self.large_note = pn.pane.Alert("", alert_type="warning", visible=False)
         self.w_member.param.watch(lambda e: self._guard(self._export_notes), "value")
         self.w_out = W.TextInput(name="Folder on this machine", value=str(Path.cwd() / "manydream_output"))
@@ -1080,12 +1093,16 @@ class App:
             self.member_note.object, self.large_note.visible = "", False
             return
         n, K = len(self.X), len([m for m in L.manifolds_ if m.agtm is not None])
-        size = {"wide": n * (26 + 2.6 * K), "compact": n * 70.0}          # bytes, from the files written in the tests
+        top = int(min(self.w_member_top.value or 3, K))
+        size = {"wide": n * (26 + 2.6 * K), "compact": n * (40.0 + 12.0 * top)}   # bytes, from the files written in the tests
         lay = membership_layout(K, self.w_member.value)
+        self.w_member_top.disabled = lay != "compact"
         show = lambda b: f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{max(b / 1e6, 0.1):.0f} MB"   # noqa: E731
         self.member_note.object = (f"{n:,} points, {K:,} structures: the file will be "
                                    f"{'the full table' if lay == 'wide' else 'compact'}, about {show(size[lay])}"
-                                   + (f" (the full table would be about {show(size['wide'])})." if lay == "compact" else "."))
+                                   + (f" (the full table would be about {show(size['wide'])}). It keeps the {top} most "
+                                      "probable structures of every point; its column `p_other` is the probability on "
+                                      "all the others, so 0 there means nothing was lost." if lay == "compact" else "."))
         big = size[lay] > 200e6 or n > 200_000
         self.large_note.object = ("This is a large data set. A download is built on the machine that runs the GUI and then "
                                   "passes through the browser, which holds it in memory once more. Prefer **Save the ticked "
@@ -1328,7 +1345,8 @@ class App:
                     np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z]]),
                                delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
         elif key == "membership":
-            path = Path(results.save_membership(L, path, layout=self.w_member.value))
+            path = Path(results.save_membership(L, path, layout=self.w_member.value,
+                                                top=int(self.w_member_top.value or 3)))
         elif key == "skeleton":
             import zipfile
 
@@ -1404,8 +1422,25 @@ class App:
             t0 = time.time()
             f = self._write(key, folder / self.exports[key][0])
             done.append(f"- `{f.name}` ({_size(f)}, {time.time() - t0:.1f} s): {self.exports[key][2]}")
+            if key == "membership":
+                done[-1] += self._member_check(f)
             self.save_info.object = f"Saved in `{folder.resolve()}`:\n" + "\n".join(done)
         self._say(f"Saved {len(done)} file{'s' if len(done) != 1 else ''} in {folder.resolve()}", "success")
+
+    def _member_check(self, f) -> str:
+        """For a compact membership file: whether the structures kept per point were enough."""
+        from manydream.results import check_compact_membership
+
+        try:
+            c = check_compact_membership(f)
+        except ValueError:                                # the full table: nothing is left out
+            return ""
+        if c["points_above"] == 0:
+            return (f" **Check:** with {c['top']} structures per point nothing was lost (largest `p_other` "
+                    f"{c['max_p_other']:.1g}).")
+        return (f" **Check:** {c['points_above']:,} of {c['points']:,} points have more than 0.001 of their probability on "
+                f"structures that were not written (largest `p_other` {c['max_p_other']:.2g}). Raise *Compact: structures "
+                "kept per point* and save again.")
 
     def script(self) -> str:
         """Python script reproducing the current session."""

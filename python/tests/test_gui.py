@@ -167,10 +167,13 @@ def test_skeleton_and_membership_downloads(app):
     assert rows[0].startswith("row,structure,p_on_structure,p_background,p_structure_0") and len(rows) == len(app.X) + 1
     app.w_member.value = "compact"                                      # the layout for many structures
     rows = app._dl_membership().getvalue().decode().splitlines()
-    assert rows[0].startswith("row,structure,p_on_structure,p_background,log_density,structure_1,p_1") and len(rows) == len(app.X) + 1
+    assert rows[0].startswith("row,structure,p_on_structure,p_background,log_density,p_other,structure_1,p_1") and len(rows) == len(app.X) + 1
+    app.w_member_top.value = 1
+    assert "structure_2" not in app._dl_membership().getvalue().decode().splitlines()[0] and "keeps the 1 most" in app.member_note.object
+    app.w_member_top.value = 3
     assert "compact" in app.member_note.object and "full table would be" in app.member_note.object and not app.large_note.visible
     app.w_member.value = "auto"
-    assert "the full table" in app.member_note.object
+    assert "the full table" in app.member_note.object and app.w_member_top.disabled
 
 
 def test_filter_preview_threshold_radii_and_ball():
@@ -309,6 +312,11 @@ def test_saving_to_a_folder(app, tmp_path):
     a._save_to_folder()
     files = {f.name: f.stat().st_size for f in (tmp_path / "out").iterdir()}
     assert set(files) == {v[0] for v in a.exports.values()} and min(files.values()) > 100
+    assert "**Check:**" not in a.save_info.object                    # few structures: the full table, nothing left out
+    a.w_member.value, a.w_out_what.value = "compact", ["membership"]
+    a._save_to_folder()
+    assert "**Check:**" in a.save_info.object and "p_other" in a.save_info.object
+    a.w_member.value, a.w_out_what.value = "auto", list(a.exports)
     small = files["manydream_viewer.html"]
     a.w_viewer_max.value = 0
     a.w_out_what.value = ["viewer"]

@@ -17,7 +17,8 @@ import numpy as np
 from ._util import as_points
 from .agtm import MultiManifoldModel
 
-__all__ = ["skeleton", "save_skeleton", "membership", "iter_membership", "save_membership", "membership_layout", "validate",
+__all__ = ["skeleton", "save_skeleton", "membership", "iter_membership", "save_membership", "membership_layout", "check_compact_membership",
+           "validate",
            "ValidationReport"]
 
 
@@ -94,7 +95,8 @@ def iter_membership(learner, X=None, background: float | None = None, block: int
     ``start`` (index of the first point of the block), ``structure``, ``on_structure``,
     ``log_density``, ``p_background`` and either ``proba`` (block, structures + 1) or, when
     ``top`` is given, ``top_structure`` and ``top_proba`` (block, top): the ``top`` most probable
-    structures of every point and their probabilities (-1 and 0 where a point has fewer).
+    structures of every point and their probabilities (-1 and 0 where a point has fewer), with
+    ``p_other``, the probability on the structures that are not listed (0 when ``top`` is enough).
     See :func:`membership` for the model.
     """
     from scipy.special import logsumexp
@@ -141,6 +143,7 @@ def iter_membership(learner, X=None, background: float | None = None, block: int
             idx, val = np.take_along_axis(idx, order, axis=1), np.take_along_axis(val, order, axis=1)
             idx[val <= 0] = -1
             out["top_structure"], out["top_proba"] = idx, val
+            out["p_other"] = np.clip(out["on_structure"] - val.sum(1), 0.0, None)     # on structures not listed
         yield out
 
 
@@ -176,7 +179,9 @@ def save_membership(learner, path, X=None, background: float | None = None, layo
     ``layout="wide"``: one column per structure (``p_structure_k``). The file grows with points x
     structures. ``layout="compact"``: the ``top`` most probable structures of every point and
     their probabilities (``structure_1, p_1, ...``; -1 and 0 where a point has fewer), with the
-    log density; its size does not depend on the number of structures. ``"auto"`` (default) is
+    log density and ``p_other``, the probability on the structures that are not listed: where it
+    is not negligible, ``top`` is too small for that point. The size of the file does not depend
+    on the number of structures. ``"auto"`` (default) is
     wide up to 50 structures and compact above. Both start with ``row, structure,
     p_on_structure, p_background``.
     """
@@ -184,8 +189,8 @@ def save_membership(learner, path, X=None, background: float | None = None, layo
     wide = membership_layout(K, layout) == "wide"
     t = int(min(max(top, 1), K))
     head = ["row", "structure", "p_on_structure", "p_background"]
-    head += [f"p_structure_{k}" for k in range(K)] if wide else ["log_density"] + [f"{c}_{j + 1}" for j in range(t) for c in ("structure", "p")]
-    fmt = ["%d", "%d", "%.6g", "%.6g"] + (["%.6g"] * K if wide else ["%.6g"] + ["%d", "%.6g"] * t)
+    head += [f"p_structure_{k}" for k in range(K)] if wide else ["log_density", "p_other"] + [f"{c}_{j + 1}" for j in range(t) for c in ("structure", "p")]
+    fmt = ["%d", "%d", "%.6g", "%.6g"] + (["%.6g"] * K if wide else ["%.6g", "%.6g"] + ["%d", "%.6g"] * t)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(",".join(head) + "\n")
         for b in iter_membership(learner, X, background, top=None if wide else t):
@@ -195,9 +200,26 @@ def save_membership(learner, path, X=None, background: float | None = None, layo
             else:
                 both = np.empty((len(b["structure"]), 2 * t))
                 both[:, 0::2], both[:, 1::2] = b["top_structure"], b["top_proba"]
-                cols += [b["log_density"], both]
+                cols += [b["log_density"], b["p_other"], both]
             np.savetxt(fh, np.column_stack(cols), delimiter=",", fmt=fmt)
     return Path(path)
+
+
+def check_compact_membership(path, tolerance: float = 1e-3) -> dict:
+    """Whether a compact membership file keeps enough structures per point.
+
+    Reads the column ``p_other`` and returns its largest value (``max_p_other``), the number of
+    points where it exceeds ``tolerance`` (``points_above``), the number of points (``points``)
+    and the number of structures the file keeps per point (``top``). If ``points_above`` is not 0,
+    write the file again with a larger ``top``.
+    """
+    with open(path, encoding="utf-8") as fh:
+        head = fh.readline().strip().split(",")
+    if "p_other" not in head:
+        raise ValueError("this is not a compact membership file (no column p_other)")
+    v = np.loadtxt(path, delimiter=",", skiprows=1, usecols=head.index("p_other"), ndmin=1)
+    return {"max_p_other": float(v.max()) if len(v) else 0.0, "points_above": int((v > tolerance).sum()), "points": len(v),
+            "top": sum(1 for h in head if h.startswith("structure_"))}
 
 
 @dataclass

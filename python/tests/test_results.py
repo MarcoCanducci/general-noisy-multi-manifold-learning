@@ -72,7 +72,14 @@ def test_membership_in_blocks_and_compact_file(fitted, tmp_path):
     assert np.allclose(top["top_proba"][:, 0], full["proba"][:len(top["structure"]), :K].max(1))
     wide = np.loadtxt(results.save_membership(L, tmp_path / "w.csv", layout="wide"), delimiter=",", skiprows=1)
     comp = np.genfromtxt(results.save_membership(L, tmp_path / "c.csv", layout="compact"), delimiter=",", names=True)
-    assert comp.dtype.names[:6] == ("row", "structure", "p_on_structure", "p_background", "log_density", "structure_1")
+    assert comp.dtype.names[:7] == ("row", "structure", "p_on_structure", "p_background", "log_density", "p_other", "structure_1")
+    one = np.genfromtxt(results.save_membership(L, tmp_path / "c1.csv", layout="compact", top=1), delimiter=",", names=True)
+    assert np.allclose(one["p_other"], wide[:, 4:].sum(1) - wide[:, 4:].max(1), atol=1e-5)      # what one structure leaves out
+    chk = results.check_compact_membership(tmp_path / "c1.csv", tolerance=1e-3)
+    assert chk["top"] == 1 and chk["points"] == len(d.X) and chk["points_above"] == int((one["p_other"] > 1e-3).sum())
+    assert results.check_compact_membership(tmp_path / "c.csv")["max_p_other"] <= chk["max_p_other"]
+    with pytest.raises(ValueError):
+        results.check_compact_membership(tmp_path / "w.csv")
     assert (comp["structure"] == wide[:, 1]).all() and np.allclose(comp["p_background"], wide[:, 3])
     assert np.allclose(comp["p_1"], wide[:, 4:].max(1), atol=1e-6)
     hit = comp["p_1"] > 0
