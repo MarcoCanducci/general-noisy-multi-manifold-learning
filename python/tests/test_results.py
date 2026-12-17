@@ -54,3 +54,30 @@ def test_validate_counts_errors_and_matches_manifolds(fitted):
     rep = results.validate(pred, truth)
     assert rep.detection == dict(tp=100, fp=30, fn=0, tn=20, precision=100 / 130, recall=1.0, f1=2 * (100 / 130) / (1 + 100 / 130))
     assert rep.manifolds[0]["pieces"] == 2 and rep.manifolds[0]["recall"] == 0.6 and rep.spurious[0]["structure"] == 2
+
+
+def test_membership_in_blocks_and_compact_file(fitted, tmp_path):
+    d, L = fitted
+    full, K = results.membership(L), len(L.manifolds_)
+    blocks = list(results.iter_membership(L, block=700))
+    assert len(blocks) > 3 and [b["start"] for b in blocks][:3] == [0, 700, 1400]
+    assert np.allclose(np.vstack([b["proba"] for b in blocks]), full["proba"], atol=1e-12)
+    # every structure is evaluated only where it can reach: same result as evaluating it everywhere
+    from manydream.agtm import MultiManifoldModel
+    ref = MultiManifoldModel([m.agtm for m in L.manifolds_], weights=[m.n_points for m in L.manifolds_],
+                             background=full["background"], bounds=(d.X.min(0), d.X.max(0))).predict_proba(d.X)
+    assert np.allclose(full["proba"], ref, atol=1e-9)
+    top = list(results.iter_membership(L, top=2))[0]
+    assert "proba" not in top and top["top_proba"].shape[1] == min(2, K)
+    assert np.allclose(top["top_proba"][:, 0], full["proba"][:len(top["structure"]), :K].max(1))
+    wide = np.loadtxt(results.save_membership(L, tmp_path / "w.csv", layout="wide"), delimiter=",", skiprows=1)
+    comp = np.genfromtxt(results.save_membership(L, tmp_path / "c.csv", layout="compact"), delimiter=",", names=True)
+    assert comp.dtype.names[:6] == ("row", "structure", "p_on_structure", "p_background", "log_density", "structure_1")
+    assert (comp["structure"] == wide[:, 1]).all() and np.allclose(comp["p_background"], wide[:, 3])
+    assert np.allclose(comp["p_1"], wide[:, 4:].max(1), atol=1e-6)
+    hit = comp["p_1"] > 0
+    assert (comp["structure_1"][hit] == wide[hit, 4:].argmax(1)).all() and (comp["structure_1"][~hit] == -1).all()
+    assert results.membership_layout(50) == "wide" and results.membership_layout(51) == "compact"
+    with pytest.raises(ValueError):
+        results.save_membership(L, tmp_path / "x.csv", layout="other")
+

@@ -313,6 +313,23 @@ print(report)
 
 The GUI's last step offers the skeleton and the membership table as downloads.
 
+**Many points and structures.** The membership table has one cell per point and structure, and
+nearly all of them are zero. `membership` returns it in full; for large data use the functions
+that never hold it:
+
+```python
+results.save_membership(learner, "m.csv")                    # written a block of points at a time
+results.save_membership(learner, "m.csv", layout="compact")  # 3 most probable structures per point
+for b in results.iter_membership(learner, top=3):            # the same, in memory, block by block
+    b["start"], b["structure"], b["on_structure"], b["top_structure"], b["top_proba"]
+```
+
+`layout="wide"` has one column per structure; `"compact"` has `structure_1, p_1, ...` for the
+most probable structures of every point (-1 and 0 where there are fewer) and the log density,
+so its size does not depend on the number of structures. The default is wide up to 50
+structures and compact above. On 300,000 points with 1,958 filaments the compact file is
+21 MB against 1.2 GB for the full table, and writing either takes about 0.2 GB of memory.
+
 ## Views of one-dimensional manifolds (1-DREAM)
 
 `manydream.streamviz` implements the two visualisation techniques of the 1-DREAM paper (Canducci et al.
@@ -388,6 +405,8 @@ The steps expose the same choices as the library:
   that runs the GUI; the path can also be typed, or a small file uploaded through the browser.
 - **Many structures**: the legend of the 3-D view is a narrow window beside the plot that scrolls, so
   thousands of filaments do not cover the view.
+- **Membership file**: a selector chooses between the full table and the compact layout (see the results
+  section); the expected size is shown next to it.
 - **Exports and large data**: every download says what its file contains. A download is built in the memory
   of the server and passes through the browser; for large data use *Save the ticked items to the folder*
   in the last step, which writes the files directly to the disk one after the other. The viewer page can

@@ -427,7 +427,9 @@ class App:
                        "One row per point: whether the filter kept it, its dimensionality index, the structure it belongs "
                        "to (-1: none), and the modelled features."),
             "membership": ("manydream_membership.csv", "Membership probabilities (CSV)",
-                           "One row per point: the probability that it belongs to each structure and to the background."),
+                           "One row per point: the structure it most probably belongs to, the probability that it is on "
+                           "a structure and that it is background, then the probabilities per structure in the layout "
+                           "chosen below."),
             "skeleton": ("manydream_skeleton.zip", "Skeletons: nodes and edges (CSV)",
                          "For every structure, the positions of the nodes of its graph and the list of its edges."),
             "summary": ("manydream_summary.png", "Summary figure (PNG)",
@@ -440,6 +442,17 @@ class App:
             setattr(self, {"membership": "dl_member"}.get(key, f"dl_{key}"), dl)
             rows.append(pn.Column(dl, pn.pane.Markdown(text, margin=(-6, 10, 6, 10), styles={"font-size": "12px", "color": "#52514e"},
                                                        width=400), margin=0))
+        self.w_member = W.Select(name="Layout of the membership file", width=300, value="auto", options={
+            "Automatic (full up to 50 structures)": "auto", "Compact: the 3 most probable structures": "compact",
+            "Full table: one column per structure": "wide"})
+        tip(self.w_member, "Full table: one column per structure; the file grows with points x structures and nearly all of "
+                           "its cells are zero. Compact: for every point the 3 most probable structures and their "
+                           "probabilities, with the log density; its size does not depend on the number of structures. "
+                           "Either way the file is computed and written a block of points at a time.")
+        self.member_note = pn.pane.Markdown("", margin=(-4, 10, 6, 10), styles={"font-size": "12px", "color": "#52514e"}, width=400)
+        rows.insert(list(self.exports).index("membership") + 1, pn.Column(self.w_member, self.member_note, margin=0))
+        self.large_note = pn.pane.Alert("", alert_type="warning", visible=False)
+        self.w_member.param.watch(lambda e: self._guard(self._export_notes), "value")
         self.w_out = W.TextInput(name="Folder on this machine", value=str(Path.cwd() / "manydream_output"))
         self.w_out_what = W.CheckBoxGroup(options={v[1]: k for k, v in self.exports.items()}, value=list(self.exports))
         self.w_viewer_max = W.IntInput(name="Viewer: at most this many points (0 = all)", value=0, start=0, step=50000, width=260)
@@ -454,7 +467,7 @@ class App:
                              "shows a quantity on it: along the filament for a 1-D manifold, on the unfolded graph for "
                              "higher dimensions."),
             self.w_manifold, self.w_quantity, self.md_explore, self.fig_explore, self.sv_box, pn.layout.Divider(),
-            pn.pane.Markdown("**Download** — each button builds one file and hands it to the browser."), *rows,
+            pn.pane.Markdown("**Download** — each button builds one file and hands it to the browser."), self.large_note, *rows,
             pn.layout.Divider(),
             pn.pane.Markdown("**Large data: save to a folder instead** — the files are written directly to the disk of "
                              "the machine that runs the GUI, one after the other. Nothing passes through the browser, "
@@ -1058,8 +1071,30 @@ class App:
         elif self.X is not None and (BALL in self.w_layers.value or self._preview):
             self.refresh_view()                            # the ball takes the radius of the step; the preview belongs to step 3
 
+    def _export_notes(self):
+        """What the membership file will be, and a warning when the downloads are large."""
+        from manydream.results import membership_layout
+
+        L = self.learner
+        if L is None or L._done < 4 or not L.manifolds_:
+            self.member_note.object, self.large_note.visible = "", False
+            return
+        n, K = len(self.X), len([m for m in L.manifolds_ if m.agtm is not None])
+        size = {"wide": n * (26 + 2.6 * K), "compact": n * 70.0}          # bytes, from the files written in the tests
+        lay = membership_layout(K, self.w_member.value)
+        show = lambda b: f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{max(b / 1e6, 0.1):.0f} MB"   # noqa: E731
+        self.member_note.object = (f"{n:,} points, {K:,} structures: the file will be "
+                                   f"{'the full table' if lay == 'wide' else 'compact'}, about {show(size[lay])}"
+                                   + (f" (the full table would be about {show(size['wide'])})." if lay == "compact" else "."))
+        big = size[lay] > 200e6 or n > 200_000
+        self.large_note.object = ("This is a large data set. A download is built on the machine that runs the GUI and then "
+                                  "passes through the browser, which holds it in memory once more. Prefer **Save the ticked "
+                                  "items to the folder** at the bottom of this step: the files are written to the disk directly.")
+        self.large_note.visible = bool(big)
+
     def _explore(self):
         L = self.learner
+        self._export_notes()
         if L is None or L._done < 4 or not L.manifolds_:
             self.fig_explore.object = None
             return
@@ -1293,7 +1328,7 @@ class App:
                     np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z]]),
                                delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
         elif key == "membership":
-            path = Path(results.save_membership(L, path))
+            path = Path(results.save_membership(L, path, layout=self.w_member.value))
         elif key == "skeleton":
             import zipfile
 

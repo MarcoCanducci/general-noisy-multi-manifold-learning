@@ -164,7 +164,13 @@ def test_skeleton_and_membership_downloads(app):
     z = zipfile.ZipFile(io.BytesIO(app._dl_skeleton().getvalue()))
     assert sorted(z.namelist()) == ["skeleton_edges.csv", "skeleton_nodes.csv"]
     rows = app._dl_membership().getvalue().decode().splitlines()
-    assert rows[0].startswith("row,structure,p_on_structure,p_background") and len(rows) == len(app.X) + 1
+    assert rows[0].startswith("row,structure,p_on_structure,p_background,p_structure_0") and len(rows) == len(app.X) + 1
+    app.w_member.value = "compact"                                      # the layout for many structures
+    rows = app._dl_membership().getvalue().decode().splitlines()
+    assert rows[0].startswith("row,structure,p_on_structure,p_background,log_density,structure_1,p_1") and len(rows) == len(app.X) + 1
+    assert "compact" in app.member_note.object and "full table would be" in app.member_note.object and not app.large_note.visible
+    app.w_member.value = "auto"
+    assert "the full table" in app.member_note.object
 
 
 def test_filter_preview_threshold_radii_and_ball():
