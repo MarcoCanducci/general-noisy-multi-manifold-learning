@@ -351,3 +351,31 @@ def test_figures_never_use_a_window_and_are_closed(app):
             app._run_step_impl(3)
     assert len(plt.get_fignums()) <= before
 
+
+def test_view_keeps_camera_proportions_and_projection(app):
+    from manydream.gui.scene import _plotly
+
+    a = app
+    a.tabs.active = 4
+    seen = []
+    for layers in (["Diffused points"], ["Graphs"], ["Raw data", "Graphs", "Diffused points"]):
+        a.w_layers.value = layers
+        sc = a._pane.object.layout.scene
+        seen.append((tuple(sc.xaxis.range), sc.aspectmode, tuple(round(sc.aspectratio[k], 9) for k in "xyz")))
+    assert len(set(seen)) == 1 and seen[0][1] == "manual"          # the box does not change with the layers shown
+    cam = {"eye": {"x": 0.4, "y": -0.9, "z": 0.2}, "center": {"x": 0.1, "y": 0, "z": 0}, "up": {"x": 0, "y": 0, "z": 1}}
+    base = a._base_ar[a._frame][0]
+    a._pane.relayout_data = {"scene.camera": cam, "scene.aspectratio": {"x": 2 * base, "y": 1, "z": 1}}
+    a.w_layers.value = ["Graphs"]
+    sc = a._pane.object.layout.scene
+    assert sc.camera.eye.y == -0.9 and sc.camera.center.x == 0.1 and sc.camera.projection.type == "perspective"
+    assert np.isclose(sc.aspectratio.x, 2 * base)                   # the zoom of a parallel view is kept too
+    a.w_perspective.value = False
+    assert a._pane.object.layout.scene.camera.projection.type == "orthographic"
+    a.w_keep_view.value = False
+    sc = a._pane.object.layout.scene
+    assert sc.camera.eye.y is None and np.isclose(sc.aspectratio.x, base) and sc.camera.projection.type == "orthographic"
+    a.w_keep_view.value, a.w_perspective.value = True, True
+    a._reset_view()
+    assert not a._cams and not a._zooms and a._pane.object.layout.scene.camera.eye.y is None
+

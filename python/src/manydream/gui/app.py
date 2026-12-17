@@ -50,10 +50,12 @@ if (gd && !gd._manydreamWheel) {
     let last = '', sent = '';
     const settle = () => {                      // the zoom glides on after the wheel stops: wait until it rests
       const s = gd._fullLayout && gd._fullLayout.scene && gd._fullLayout.scene._scene;
-      if (!s || !window.Plotly) return;
-      const cam = s.getCamera(), now = JSON.stringify(cam.eye);
+      if (!s) return;
+      const cam = s.getCamera(), ar = gd._fullLayout.scene.aspectratio;
+      const now = JSON.stringify([cam.eye, cam.center, ar]);
       if (now !== last) { last = now; timer = setTimeout(settle, 200); return; }
-      if (now !== sent) { sent = now; window.Plotly.relayout(gd, {'scene.camera': cam}); timer = setTimeout(settle, 700); }
+      // tell the server only: the plot itself is left alone, so the zoom in progress is not disturbed
+      if (now !== sent) { sent = now; gd.emit('plotly_relayout', {'scene.camera': cam, 'scene.aspectratio': {x: ar.x, y: ar.y, z: ar.z}}); }
     };
     timer = setTimeout(settle, 250);
   }, {passive: true, capture: true});
@@ -545,8 +547,10 @@ class App:
         self.w_zoom = W.FloatSlider(name="Zoom", start=0.5, end=6.0, step=0.1, value=1.0, width=220)
         for w in (self.w_az, self.w_el, self.w_zoom):
             w.param.watch(lambda e: self._guard(self.refresh_view), "value_throttled")
-        self._cams, self._ball_at, self._frame = {}, {}, None
+        self._cams, self._zooms, self._base_ar, self._ball_at, self._frame = {}, {}, {}, {}, None
         self.w_keep_view = W.Checkbox(name="Keep my view when something changes", value=True)
+        self.w_perspective = W.Checkbox(name="Perspective", value=True)
+        self.w_perspective.param.watch(lambda e: self._guard(self.refresh_view), "value")
         self.b_reset_view = W.Button(name="Reset the view", button_type="default", width=120)
         self.b_reset_view.on_click(lambda e: self._guard(self._reset_view))
         self.w_keep_view.param.watch(lambda e: self._guard(self.refresh_view), "value")
@@ -555,7 +559,10 @@ class App:
                 "Ticked: after rotating, zooming or moving the 3-D view, it stays where you left it when a parameter, a "
                 "layer or a step changes, so one region can be followed through the changes. The axes keep the extent "
                 "of the whole data set. Unticked: every change shows the whole scene again. Reset the view goes back "
-                "to the whole scene once.")), self.b_reset_view, visible=self.backend != "pyvista")
+                "to the whole scene once.")), self.w_perspective, W.TooltipIcon(value=(
+                "Ticked: near things look larger than far ones, which gives depth. Unticked: a parallel projection, in "
+                "which sizes do not depend on the distance, so lengths can be compared across the view and nothing "
+                "changes apparent size when the view is redrawn.")), self.b_reset_view, visible=self.backend != "pyvista")
         self.cam_row = pn.Row(self.w_az, self.w_el, self.w_zoom, visible=self.backend == "pyvista")
         right = pn.Column(pn.Row(pn.pane.Markdown("**Layers**"), self.w_layers), self.view_row, self.cam_row, self.sv_figures, self.view_holder,
                           self.backend_note, self.summary, sizing_mode="stretch_width")
@@ -627,6 +634,7 @@ class App:
     # ------------------------------------------------------------------ data
     def _set_table(self, A, names, source, r=None):
         self._cams.clear()                                 # another data set: another view
+        self._zooms.clear()
         self._ball_at.clear()
         A = np.asarray(A, float)
         ok = np.isfinite(A).all(1)
@@ -1302,7 +1310,7 @@ class App:
                 # plotly's scene coordinates: the box of the axes, scaled so that its sides have geometric mean 1
                 span = np.maximum(hi - lo, 1e-12)
                 live = span > 1e-9 * span.max()
-                g = float(np.exp(np.log(span[live]).mean()))
+                g = float(np.exp(np.log(span[live]).mean())) / self._zooms.get(self._frame, 1.0)
                 at = np.clip(at + g * np.array([cam.get(k, 0.0) for k in "xyz"], float), lo, hi)
             if sc.flat:
                 at[2] = 0.0
@@ -1310,13 +1318,19 @@ class App:
         return at
 
     def _on_camera(self, event):
-        """Remember the camera the user set by rotating, zooming or panning the 3-D view."""
-        cam = (event.new or {}).get("scene.camera")
-        if cam and getattr(self, "_frame", None) is not None:
-            self._cams[self._frame] = cam
+        """Remember the view the user set by rotating, zooming or panning the 3-D view."""
+        new, frame = event.new or {}, getattr(self, "_frame", None)
+        if frame is None:
+            return
+        if new.get("scene.camera"):
+            self._cams[frame] = new["scene.camera"]
+        ar, base = new.get("scene.aspectratio"), self._base_ar.get(frame)
+        if ar and base is not None and base[0] > 0:        # a parallel view is zoomed by enlarging the box
+            self._zooms[frame] = float(np.clip(ar["x"] / base[0], 1e-3, 1e3))
 
     def _reset_view(self):
         self._cams.clear()
+        self._zooms.clear()
         self._ball_at.clear()
         self.refresh_view()
 
@@ -1390,14 +1404,20 @@ class App:
             self._ball_at.pop(self._frame, None)          # ticked again later: placed at the centre of the view then
         if not sc.layers:
             sc.points("raw data", v(self.X[sub(len(self.X))]), "#b9b8b2", 1.5, 0.3)
+        sc.perspective = bool(self.w_perspective.value)
+        if self.w_keep_view.value:
+            sc.zoom = self._zooms.get(self._frame, 1.0)
+        base = sc.proportions()
+        if base is not None:
+            self._base_ar[self._frame] = base
         pane, used = render(sc, self.backend, pane=getattr(self, "_pane", None),
                             camera=(self.w_az.value, self.w_el.value, self.w_zoom.value))
         if pane is not getattr(self, "_pane", None):
             self._pane = pane
-            self.view_holder[:] = [pane]
-            if "relayout_data" in pane.param:
+            if "relayout_data" in pane.param:              # before the pane goes on the page, or the script is not sent
                 pane.param.watch(self._on_camera, "relayout_data")
                 pane.jscallback(relayout_data=WHEEL_CAMERA_JS)
+            self.view_holder[:] = [pane]
         shown = min(len(self.X), self.max_display)
         self.backend_note.object = (
             f"3-D renderer: {used}" + (" (drag to rotate, scroll to zoom)" if used == "plotly" else
