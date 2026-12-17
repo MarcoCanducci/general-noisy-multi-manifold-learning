@@ -323,3 +323,18 @@ def test_saving_to_a_folder(app, tmp_path):
     a._save_to_folder()
     assert (tmp_path / "out" / "manydream_viewer.html").stat().st_size > small       # all points against a sample
     assert a.alert.alert_type == "success" and "manydream_viewer.html" in a.save_info.object
+
+
+def test_figures_never_use_a_window_and_are_closed(app):
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    assert matplotlib.get_backend().lower() == "agg"        # an interactive backend crashes in the server's threads
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        app._run_step_impl(3)
+        before = len(plt.get_fignums())
+        for _ in range(3):                                  # going back to a step and running it again
+            app._run_step_impl(3)
+    assert len(plt.get_fignums()) <= before
+

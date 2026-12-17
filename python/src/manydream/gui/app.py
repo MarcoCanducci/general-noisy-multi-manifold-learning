@@ -10,12 +10,19 @@ import traceback
 import warnings
 from pathlib import Path
 
-import numpy as np
+import matplotlib
 
-import manydream
-from manydream import datasets, viz
-from manydream.gui.scene import Scene, pyvista_available, render
-from manydream.preprocess import LAAT, MBMS, SAF, DensityFilter, DensityThin, Pipeline
+# The figures are drawn inside the server, never in a window. An interactive backend (Tk, Qt) must not be
+# used here: its figures are created and freed in the server's threads, which ends in "main thread is not in
+# main loop" and a crash. This has to be set before pyplot is imported anywhere.
+matplotlib.use("Agg")
+
+import numpy as np  # noqa: E402
+
+import manydream  # noqa: E402
+from manydream import datasets, viz  # noqa: E402
+from manydream.gui.scene import Scene, pyvista_available, render  # noqa: E402
+from manydream.preprocess import LAAT, MBMS, SAF, DensityFilter, DensityThin, Pipeline  # noqa: E402
 
 STEPS = ["Data", "Features", "Preprocess", "Dimensionality", "Graphs", "AGTM", "Explore & export"]
 STAGE_OF_STEP = {2: "preprocess", 3: "dimension", 4: "graphs", 5: "agtm"}
@@ -520,6 +527,17 @@ class App:
             pn.Row(pn.pane.Markdown("## MANY-DREAM — noisy multi-manifold learning"), pn.Spacer(), self.spinner),
             self.status, self.alert, pn.Row(self.tabs, right, sizing_mode="stretch_width"),
             sizing_mode="stretch_width")
+        # a figure that a pane no longer shows is closed: otherwise pyplot keeps every figure ever drawn
+        def close_old(event):
+            import matplotlib.pyplot as plt
+            from matplotlib.figure import Figure
+
+            if isinstance(event.old, Figure) and event.old is not event.new:
+                plt.close(event.old)
+
+        for pane in vars(self).values():
+            if isinstance(pane, pn.pane.Matplotlib):
+                pane.param.watch(close_old, "object")
         self._update_status()
 
     def layout(self):

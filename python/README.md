@@ -57,6 +57,10 @@ If something goes wrong:
   starts it without trying to open a browser.
 - Stop the GUI with Ctrl+C. Ctrl+Z only suspends it and keeps the port busy; end a suspended one
   with `kill %1`.
+- `RuntimeError: main thread is not in main loop` followed by `Tcl_AsyncDelete` and `Aborted`: an older
+  version drew its figures with the Tk window backend of matplotlib, which crashes inside the GUI server,
+  typically when going back to an earlier step. Update the package; as a stopgap start the GUI with
+  `MPLBACKEND=Agg manydream-gui`.
 
 From an existing copy of the repository, `pip install ./python` installs the library alone; add
 `[viz]`, `[gui]` or `[all]` for the extras. Prebuilt manylinux wheels are produced by the `wheels`
