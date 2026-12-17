@@ -440,7 +440,9 @@ The steps expose the same choices as the library:
   parameter, a layer or a step changes, so one region can be followed through the changes; the axes keep
   the extent of the whole data set. *Reset the view* shows the whole scene again, and unticking *Keep my
   view when something changes* gives the whole scene after every change. Selecting one structure in the
-  last step still closes in on that structure.
+  last step still closes in on that structure. The box of the axes keeps its proportions as well, so the
+  perspective does not shift when layers are switched. Unticking *Perspective* gives a parallel projection,
+  in which sizes do not depend on the distance.
 - **Dimensionality**: the radius of the neighbourhoods (`index_radius`), the smoothing width, estimating
   the index on a thinned copy of the data (`index_preprocess`), and the inverse-density weighting
   (`index_density_weight`). It works on the filtered and diffused points of step 3.

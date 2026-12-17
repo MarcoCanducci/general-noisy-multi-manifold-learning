@@ -36,6 +36,19 @@ class Scene:
     flat: bool = False
     bounds: tuple | None = None       # (lo, hi): the axes keep this extent whatever layers are shown
     camera: dict | None = None        # plotly camera to draw with (the one the user left), or None for the default
+    perspective: bool = True          # False: parallel projection, sizes do not depend on the distance
+    zoom: float = 1.0                 # magnification of the box of the axes (how a parallel view is zoomed)
+
+    def proportions(self):
+        """Sides of the box of the axes, scaled so that their geometric mean is 1 (as plotly does for data),
+        or None when the axes follow the layers."""
+        if self.bounds is None or self.flat:
+            return None
+        lo, hi = self.extent()
+        span = 1.04 * np.maximum(hi - lo, 1e-12)
+        live = span > 1e-9 * span.max()
+        ar = np.where(live, span / np.exp(np.log(span[live]).mean()), 1e-3)
+        return ar
 
     def extent(self):
         """(lo, hi) of the axes: ``bounds`` widened to hold every layer, or the extent of the layers."""
@@ -119,7 +132,15 @@ def _plotly(scene: Scene, height: int):
     axis = dict(backgroundcolor="white", gridcolor="#dddcd6", zerolinecolor="#dddcd6", color="#52514e")
     cam = dict(eye=dict(x=0, y=0, z=2.2), up=dict(x=0, y=1, z=0)) if scene.flat else None
     if scene.camera:
-        cam = scene.camera
+        cam = dict(scene.camera)
+    if not scene.perspective or cam is not None:
+        cam = dict(cam or {})
+        cam["projection"] = dict(type="perspective" if scene.perspective else "orthographic")
+    # fixed proportions of the box as well as fixed ranges: with "data" plotly derives the proportions from the
+    # points drawn, so the box changed shape, and the perspective with it, whenever the layers changed
+    ar = scene.proportions()
+    shape = dict(aspectmode="data") if ar is None else dict(
+        aspectmode="manual", aspectratio=dict(zip("xyz", map(float, ar * float(scene.zoom)))))
     ranges = [None, None, None]
     if scene.bounds is not None:
         # fixed axes: the extent given, widened to hold everything drawn. Without this the axes follow the
@@ -133,7 +154,7 @@ def _plotly(scene: Scene, height: int):
                       legend=dict(orientation="v", x=0.86, xanchor="left", y=0.99, yanchor="top", maxheight=0.6,
                                   font=dict(size=11), itemsizing="constant", bgcolor="rgba(255,255,255,0.9)",
                                   bordercolor="#dddcd6", borderwidth=1, title=dict(text=legend_title, font=dict(size=11))),
-                      scene=dict(aspectmode="data", camera=cam, domain=dict(x=[0.0, 0.85], y=[0.0, 1.0]),
+                      scene=dict(camera=cam, domain=dict(x=[0.0, 0.85], y=[0.0, 1.0]), **shape,
                                  xaxis=dict(title=scene.labels[0], range=ranges[0], **axis),
                                  yaxis=dict(title=scene.labels[1], range=ranges[1], **axis),
                                  zaxis=dict(title=scene.labels[2] if len(scene.labels) > 2 else "", range=ranges[2], **axis)),
