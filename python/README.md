@@ -203,6 +203,44 @@ Steps can be registered by name with `manydream.preprocess.register` or through 
 | `epsilon` | 1 | Spacing, in hops, of the AGTM basis-function centres. |
 | `agtm_params` | – | Passed to `AGTM`: `max_iter`, `tol`, `zeta_bounds`, `on_degenerate`, ... |
 
+### More than three dimensions
+
+Nothing in the package is tied to three dimensions: every stage, the results, the figures, the
+viewer and the GUI take any number of features `d`, and intrinsic dimensions `j` from 1 to `d`.
+Checked on curves, surfaces and flat or curved `j`-dimensional pieces rotated at random into `d`
+dimensions, with noise in all directions and uniform background:
+
+| `d` | intrinsic dimensions recovered together |
+|---|---|
+| 2 | 1, and 2 with `dims=[1, 2]` |
+| 3 – 10 | 1 and 2 |
+| 4, 5, 6, 10 | 3 (flat piece; 3-torus in 6 and 10) |
+| 5, 6, 10 | 4 |
+| 6 | 5 |
+
+In each case the dimensionality index was right for 93 – 100 % of the points of a structure and one
+graph held 93 – 100 % of them. What changes with the dimension is the amount of data and time:
+
+- **Points.** The number of points needed grows with the *intrinsic* dimension: the density filter
+  asks for 6 points within `r / 2`, a volume proportional to `(r / 2)^j`. A 3-torus that was found
+  with 16 points in that ball was lost entirely with 5. If a structure of high `j` disappears in the
+  preprocessing, increase `r` or lower `DensityFilter(min_points=...)`.
+- **Degenerate components.** A Gaussian in `d` dimensions needs at least `d + 1` points, so the same
+  sampling gives more flagged components as `d` grows: for one torus with 8 points per node, 30 of
+  1,240 components in 3-D and 1,103 of 1,221 in 10-D; with 25 points per node, none and 1. The
+  flagged components are frozen and the assignment of points stays usable, but their covariances
+  are not fitted. Use a larger `epsilon` or `r` (fewer, larger components) or more points.
+- **Time.** Preprocessing, index and crawling stay within seconds to tens of seconds. The AGTM fit
+  costs nodes × points per iteration, and the number of nodes grows like `(size / (eta r))^j`: about
+  10 s for a surface with 1,600 nodes, 6 – 13 min for a 4-D piece with 9,600 nodes and 60,000
+  points, 8 min for a 5-D piece with 16,000 nodes (4 cores). `agtm_params=dict(max_iter=...)` and a
+  larger `eta` or `epsilon` shorten it.
+- **Full dimension.** `dims` defaults to `1 .. d-1`; pass `dims=range(1, d + 1)` (in the GUI, tick the
+  highest dimension in the Graphs step) to extract structures that fill the space.
+- **GUI.** A loaded table starts with its first three columns as features; select the others in
+  step 2. The 3-D view shows three chosen features or principal components, the computations use
+  all of them.
+
 ### Structure missed by crawling
 
 Crawling can leave out structure that is visibly in the data, for two separate reasons.

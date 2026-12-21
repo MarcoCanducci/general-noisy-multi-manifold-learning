@@ -204,8 +204,10 @@ class App:
             w.param.watch(lambda e: self._guard(self.refresh_view), "value")
         tab_feat = pn.Column(
             pn.pane.Markdown("**2. Features** — pick the columns that span the space in which manifolds are "
-                             "searched. All selected features are used in every computation; the axes below "
-                             "only control the 3-D view."),
+                             "searched. Any number of features can be selected, and all of them are used in every "
+                             "computation; the axes below only control the 3-D view. A newly loaded table starts "
+                             "with its first three columns: add the others here if the structures live in more "
+                             "dimensions, and remove columns that are labels or measured properties."),
             self.w_features, self.w_standardise, self.b_features, pn.layout.Divider(),
             pn.pane.Markdown("**Scale** — *r* is the radius of the local neighbourhoods used everywhere. It is the "
                              "physical size at which a structure is locally linear: the scale at which it can be "
@@ -356,7 +358,9 @@ class App:
                                              styles={"max-height": "340px", "overflow-y": "auto"})   # scrolls with many graphs
         tab_graph = pn.Column(
             pn.pane.Markdown("**5. Graphs** — crawling grows a graph skeleton along each structure of the chosen "
-                             "dimension; each node has at most 2j edges. The radius is the size of the local "
+                             "dimension; each node has at most 2j edges. Dimensions up to the number of features "
+                             "are offered; the highest one (structures that fill the whole space) is not ticked "
+                             "by default. The radius is the size of the local "
                              "neighbourhoods in which the crawling fits a flat patch; it starts at the radius of "
                              "the dimensionality index and can be changed here."),
             self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.w_runs, self.w_bridge,
