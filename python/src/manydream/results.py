@@ -4,6 +4,7 @@
 * :func:`membership` / :func:`save_membership` – for every point, the probability of belonging
   to each structure or to none of them (the background); :func:`iter_membership` gives it a
   block of points at a time, for data too large for the full table;
+* :func:`save_diffused` – the points the preprocessing kept, at the positions it moved them to;
 * :func:`validate` – comparison with known labels: how well noise is told from structure
   (false positives and negatives), and how well each true manifold is recovered.
 """
@@ -18,8 +19,39 @@ from ._util import as_points
 from .agtm import MultiManifoldModel
 
 __all__ = ["skeleton", "save_skeleton", "membership", "iter_membership", "save_membership", "membership_layout", "check_compact_membership",
-           "validate",
+           "save_diffused", "validate",
            "ValidationReport"]
+
+
+def save_diffused(learner, path, names=None, scaling=None, block: int = 200_000) -> Path:
+    """Write the points kept by the preprocessing, at their diffused positions, as a CSV file.
+
+    One row per kept point: ``row`` (its row in the data given to the learner), then, when the
+    later stages have run, ``dim_index`` and ``manifold`` (as in ``learner.dim_index_`` and
+    ``learner.labels_``), then the diffused coordinates. The original positions are the rows
+    ``row`` of the data. ``names`` are the column names of the coordinates (default ``x1``, ...).
+    ``scaling=(mean, std)`` writes ``diffused * std + mean``: use it when the learner was fitted
+    on standardised features and the file should be in the units of the table.
+    """
+    pre = getattr(learner, "preprocess_", None)
+    if pre is None:
+        raise ValueError("the learner has not been preprocessed; run it to the 'preprocess' stage first")
+    D, rows = np.asarray(pre.diffused), np.asarray(pre.indices)
+    names = list(names) if names is not None else [f"x{k + 1}" for k in range(D.shape[1])]
+    if len(names) != D.shape[1]:
+        raise ValueError("names must have one entry per feature")
+    done = getattr(learner, "_done", 4)
+    extra = [("dim_index", learner.dim_index_)] if done >= 2 else []
+    extra += [("manifold", learner.labels_)] if done >= 4 else []
+    path = Path(path)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(",".join(["row"] + [n for n, _ in extra] + [f"{n}_diffused" for n in names]) + "\n")
+        for a in range(0, len(D), block):
+            z = slice(a, a + block)
+            P = D[z] if scaling is None else D[z] * np.asarray(scaling[1]) + np.asarray(scaling[0])
+            np.savetxt(fh, np.column_stack([rows[z]] + [np.asarray(v)[rows[z]] for _, v in extra] + [P]), delimiter=",",
+                       fmt=["%d"] * (1 + len(extra)) + ["%.10g"] * D.shape[1])
+    return path
 
 
 def _fitted(learner):
