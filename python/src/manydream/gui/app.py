@@ -484,6 +484,11 @@ class App:
                        "the membership file and the skeletons. A point near several structures gets the one whose "
                        "model gives it the highest density; a point the filter removed, or farther from every graph "
                        "than the radius of step 6, gets -1."),
+            "diffused": ("manydream_diffused.csv", "Diffused points (CSV)",
+                         "One row per point that the filter kept: its row in the table (the same numbering as in the "
+                         "per-point results), its dimensionality index, the structure it belongs to (-1: none), and "
+                         "its position after the diffusion of step 3, in the units of the table. These are the points "
+                         "on which the index was estimated and the graphs were grown."),
             "membership": ("manydream_membership.csv", "Membership probabilities (CSV)",
                            "One row per point: the structure it most probably belongs to, the probability that it is on "
                            "a structure and that it is background, then the probabilities per structure in the layout "
@@ -1476,6 +1481,8 @@ class App:
                     z = slice(a, a + 200_000)
                     np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z]]),
                                delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
+        elif key == "diffused":
+            results.save_diffused(L, path, names=self.feature_names, scaling=self.scaling)
         elif key == "membership":
             path = Path(results.save_membership(L, path, layout=self.w_member.value,
                                                 top=int(self.w_member_top.value or 3)))
@@ -1525,6 +1532,9 @@ class App:
 
     def _dl_labels(self):
         return self._download("labels")
+
+    def _dl_diffused(self):
+        return self._download("diffused")
 
     def _dl_viewer(self):
         return self._download("viewer")

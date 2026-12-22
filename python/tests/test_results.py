@@ -88,3 +88,23 @@ def test_membership_in_blocks_and_compact_file(fitted, tmp_path):
     with pytest.raises(ValueError):
         results.save_membership(L, tmp_path / "x.csv", layout="other")
 
+
+
+def test_save_diffused_writes_the_kept_points_at_their_diffused_positions(tmp_path):
+    d = manydream.datasets.make_filaments(random_state=0)
+    L = manydream.MultiManifoldLearner(r=0.1, dims=[1], random_state=0).set_data(d.X).run("preprocess")
+    A = np.loadtxt(results.save_diffused(L, tmp_path / "d.csv"), delimiter=",", skiprows=1)
+    assert open(tmp_path / "d.csv").readline().strip() == "row,x1_diffused,x2_diffused,x3_diffused"
+    assert np.array_equal(A[:, 0], L.preprocess_.indices) and np.allclose(A[:, 1:], L.preprocess_.diffused)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        L.run("agtm")
+    mu, sd = np.array([1.0, 2.0, 3.0]), np.array([2.0, 1.0, 0.5])
+    f = results.save_diffused(L, tmp_path / "e.csv", names=["a", "b", "c"], scaling=(mu, sd), block=1000)
+    assert open(f).readline().strip() == "row,dim_index,manifold,a_diffused,b_diffused,c_diffused"
+    B = np.loadtxt(f, delimiter=",", skiprows=1)
+    rows = B[:, 0].astype(int)
+    assert len(B) == len(L.preprocess_.indices) and np.array_equal(B[:, 1], L.dim_index_[rows]) and np.array_equal(B[:, 2], L.labels_[rows])
+    assert np.allclose(B[:, 3:], L.preprocess_.diffused * sd + mu)
+    with pytest.raises(ValueError):
+        results.save_diffused(manydream.MultiManifoldLearner(r=0.1), tmp_path / "x.csv")

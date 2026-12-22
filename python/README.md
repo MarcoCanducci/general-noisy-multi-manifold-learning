@@ -385,6 +385,7 @@ print(report)
 | Function | What it gives |
 |---|---|
 | `skeleton`, `save_skeleton` | The nodes and edges of every fitted structure (positions after training, on the mean curve or surface). |
+| `save_diffused` | The points the preprocessing kept, at their diffused positions, with their row in the data, dimensionality index and structure. |
 | `membership`, `save_membership` | For every point, the probability of belonging to each structure or to the uniform background, and the most probable one. |
 | `validate` | Against known labels: true and false positives and negatives for noise against structure, with precision and recall; and for each true manifold its best-matching structure, recall, purity and the number of pieces it was split into. |
 
@@ -486,7 +487,7 @@ Dimensionality → Graphs → AGTM → Explore & export**. Each step has its par
 key numbers and a diagnostic figure; the 3-D view shows the layers of all completed steps
 together (raw data, kept and diffused points, dimensionality index, graphs, attached points,
 fitted models, the scale `r`). Changing a parameter marks the later steps as to be redone. The
-last step exports the fitted model, per-point results, a summary figure, a Python script that
+last step exports the fitted model, per-point results, the diffused points, a summary figure, a Python script that
 reproduces the session, and the standalone interactive viewer (one HTML page with the 3-D data view,
 each structure's unfolded graph, all structures together and the outlier criteria).
 

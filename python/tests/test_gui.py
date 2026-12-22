@@ -54,6 +54,9 @@ def test_exports_and_generated_script_reproduce_the_session(app, tmp_path):
     assert len(a._dl_model().getvalue()) > 1000 and a._dl_summary().getvalue()[:4] == b"\x89PNG"
     rows = a._dl_labels().getvalue().decode().splitlines()
     assert rows[0].startswith("row,kept,dim_index,manifold") and len(rows) == len(a.X) + 1
+    diff = a._dl_diffused().getvalue().decode().splitlines()
+    assert diff[0].startswith("row,dim_index,manifold,") and diff[0].endswith("_diffused")
+    assert len(diff) == len(a.learner.preprocess_.indices) + 1 and "Diffused points (CSV)" in a.w_out_what.options
     ns: dict = {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
