@@ -148,12 +148,12 @@ def attach_points(graph: ManifoldGraph, noisy, r: float, tree=None, restrict=Non
 def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float = 0.75,
                          beta: float = 0.4, min_points: int = 5, min_nodes: int | None = None,
                          min_residual: int = 20, n_runs: int = 1, bridge: float = 0.0,
-                         random_state=None) -> list[ManifoldGraph]:
+                         random_state=None, discarded: list | None = None) -> list[ManifoldGraph]:
     """Extract all manifolds of intrinsic dimension ``dim`` from a diffused point set.
 
     Crawling is restarted from random seeds on the points not yet explained until fewer than
     ``min_residual`` remain. After each crawl the points within ``r`` of the new graph are
-    removed. Graphs with fewer than ``min_nodes`` (default ``4 * dim + 4``) nodes are discarded.
+    removed. Graphs with fewer than ``min_nodes`` (default ``2 * dim + 2``) nodes are discarded.
     If ``noisy`` (row-aligned with ``diffused``) is given, each graph gets the indices of the
     noisy points within ``r`` of its nodes in ``graph.points``.
 
@@ -169,12 +169,15 @@ def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float
     ``bridge > 0`` the short graphs are kept as well and a free end of a graph is joined to the
     nearest node of another graph that lies ahead of it within ``bridge * r``; ``min_nodes`` is
     applied after joining. ``bridge=0`` (default) joins nothing.
+
+    If a list is passed as ``discarded``, the node positions of everything that was grown but
+    not kept because it stayed below ``min_nodes`` are appended to it (one array per piece).
     """
     D = as_points(diffused)
     r = check_radius(r)
     n = len(D)
     if min_nodes is None:
-        min_nodes = 4 * dim + 4
+        min_nodes = 2 * dim + 2
     n_runs = int(n_runs)
     if n_runs < 1:
         raise ValueError("n_runs must be at least 1")
@@ -201,8 +204,10 @@ def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float
                 found.append(ManifoldGraph(D[idx], edges, int(dim), frames, idx))
             elif merge and len(idx):
                 found.append(ManifoldGraph(D[idx], edges, int(dim), frames, idx))   # may join others when merged
+            elif len(idx) and discarded is not None:
+                discarded.append(D[idx].copy())
             remaining = int(alive.sum()) if len(idx) else remaining - 1
-    graphs = aggregate_graphs(found, eta * r, min_nodes=min_nodes, bridge=bridge * r) if merge else found
+    graphs = aggregate_graphs(found, eta * r, min_nodes=min_nodes, bridge=bridge * r, dropped=discarded) if merge else found
     graphs.sort(key=lambda g: -g.n_nodes)
     if noisy is not None:
         Q = as_points(noisy, "noisy")
@@ -215,7 +220,7 @@ def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float
 
 
 def aggregate_graphs(graphs, cover: float, *, min_nodes: int = 1, bridge: float = 0.0,
-                     bridge_cos: float = 0.7) -> list[ManifoldGraph]:
+                     bridge_cos: float = 0.7, dropped: list | None = None) -> list[ManifoldGraph]:
     """Merge graphs of the same dimension that partly overlap, e.g. from repeated crawling.
 
     The graphs are taken from the largest to the smallest. A node closer than ``cover`` to a node
@@ -282,6 +287,8 @@ def aggregate_graphs(graphs, cover: float, *, min_nodes: int = 1, bridge: float 
     for c in range(n_comp):
         rows = np.flatnonzero(comp == c)
         if len(rows) < min_nodes:
+            if dropped is not None:                   # node positions of a piece that stayed too small
+                dropped.append(P[rows].copy())
             continue
         renum = np.full(total, -1, dtype=np.int64)
         renum[rows] = np.arange(len(rows))
