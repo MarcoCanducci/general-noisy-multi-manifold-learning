@@ -5,6 +5,8 @@
   to each structure or to none of them (the background); :func:`iter_membership` gives it a
   block of points at a time, for data too large for the full table;
 * :func:`save_diffused` – the points the preprocessing kept, at the positions it moved them to;
+* :func:`point_status` – for every point, whether it ended in a structure and, if not, the stage
+  at which it was lost;
 * :func:`validate` – comparison with known labels: how well noise is told from structure
   (false positives and negatives), and how well each true manifold is recovered.
 """
@@ -19,8 +21,55 @@ from ._util import as_points
 from .agtm import MultiManifoldModel
 
 __all__ = ["skeleton", "save_skeleton", "membership", "iter_membership", "save_membership", "membership_layout", "check_compact_membership",
-           "save_diffused", "validate",
+           "save_diffused", "point_status", "STATUS", "validate",
            "ValidationReport"]
+
+
+STATUS = ("in a structure", "removed by the filter", "no dimensionality index", "dimension not extracted",
+          "grown but too small", "not reached by a graph")
+
+
+def point_status(learner) -> np.ndarray:
+    """For every point of the data, where it ended in the pipeline (an index into :data:`STATUS`).
+
+    0. *in a structure*: attached to a graph that was kept (after the AGTM stage: assigned to a
+       structure in ``labels_``).
+    1. *removed by the filter*: not kept by the preprocessing.
+    2. *no dimensionality index*: kept, but its neighbourhood was too small for an index.
+    3. *dimension not extracted*: its index is a dimension that was not asked for in ``dims``.
+    4. *grown but too small*: within the graph radius of a node that crawling placed, in a piece
+       that was discarded because it had fewer than ``min_nodes`` nodes (after merging and
+       bridging, when those are on). Lowering ``min_nodes`` or raising ``bridge`` recovers these.
+    5. *not reached by a graph*: its index was right, but no node was placed near it: crawling
+       could not start or continue there (fewer than ``min_points`` points within the radius, or
+       a gap longer than a step).
+
+    Needs the graphs stage. The discarded pieces are recorded for ``graph="crawl"`` only; with the
+    epsilon-graph every point that is not in a structure and has the right index is given 5.
+    """
+    from ._util import build_tree
+
+    if getattr(learner, "_done", 0) < 3:
+        raise ValueError("run the learner to the 'graphs' stage first")
+    pre, idx = learner.preprocess_, np.asarray(learner.dim_result_.index)
+    n = len(learner.X_)
+    status = np.full(n, 1, dtype=np.int8)
+    local = np.full(len(idx), 5, dtype=np.int8)
+    local[idx == 0] = 2
+    local[(idx > 0) & ~np.isin(idx, list(learner.graphs_))] = 3
+    rad = learner.radius_of("graphs")
+    for j, nodes in getattr(learner, "discarded_nodes_", {}).items():
+        sel = np.flatnonzero(idx == j)
+        if len(nodes) and len(sel):
+            near = build_tree(np.ascontiguousarray(pre.noisy[sel])).radius_union(np.ascontiguousarray(nodes), float(rad))
+            local[sel[near.astype(bool)]] = 4
+    for gs in learner.graphs_.values():
+        for g in gs:
+            local[g.points] = 0
+    status[pre.indices] = local
+    if learner._done >= 4:
+        status[np.asarray(learner.labels_) >= 0] = 0
+    return status
 
 
 def save_diffused(learner, path, names=None, scaling=None, block: int = 200_000) -> Path:

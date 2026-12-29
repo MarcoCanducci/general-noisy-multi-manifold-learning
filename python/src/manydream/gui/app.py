@@ -63,8 +63,11 @@ if (gd && !gd._manydreamWheel) {
 }
 """
 BALL = "Ball of the radius"      # layer: a wire ball with the radius of the step that is open
+LOST = "Where points were lost"
 LAYERS = ["Raw data", "Kept points (noisy)", "Diffused points", "Dimensionality index", "Graphs",
-          "Attached points", "AGTM (fitted graph)", BALL]
+          "Attached points", "AGTM (fitted graph)", LOST, BALL]
+# colours of the stages at which a point can be lost (manydream.results.STATUS)
+STATUS_COLORS = ("#9bd3a5", "#8d8c86", "#8e44c9", "#e0a100", "#e03131", "#1c6fd6")
 # radii that can be set per step: widget -> (default as a multiple of r, what the ball in the view is called)
 RADII = {"w_f_rad": (0.5, "filter radius"), "w_la_rad": (0.7, "radius of the ants"), "w_saf_h": (0.3, "SAF kernel scale"),
          "w_mb_rad": (0.7, "MBMS radius"), "w_idx_r": (1.0, "radius of the dimensionality index"),
@@ -356,6 +359,7 @@ class App:
         self.b_graph.on_click(lambda e: self._run_step(4))
         self.graph_table = pn.pane.DataFrame(None, sizing_mode="stretch_width", index=False,
                                              styles={"max-height": "340px", "overflow-y": "auto"})   # scrolls with many graphs
+        self.loss_info = pn.pane.Markdown("", styles={"font-size": "12px"})
         tab_graph = pn.Column(
             pn.pane.Markdown("**5. Graphs** — crawling grows a graph skeleton along each structure of the chosen "
                              "dimension; each node has at most 2j edges. Dimensions up to the number of features "
@@ -364,7 +368,7 @@ class App:
                              "neighbourhoods in which the crawling fits a flat patch; it starts at the radius of "
                              "the dimensionality index and can be changed here."),
             self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.w_runs, self.w_bridge,
-            self.b_graph, self.graph_table)
+            self.b_graph, self.loss_info, self.graph_table)
 
         # --- 6 agtm
         self.w_eps = W.IntSlider(name="Basis spacing epsilon (hops)", start=1, end=6, value=1)
@@ -483,7 +487,10 @@ class App:
                        "one with most points to the one with fewest: the same numbers as in the *Manifold* list above, "
                        "the membership file and the skeletons. A point near several structures gets the one whose "
                        "model gives it the highest density; a point the filter removed, or farther from every graph "
-                       "than the radius of step 6, gets -1."),
+                       "than the radius of step 6, gets -1. The last column, status, says where the point ended: "
+                       "0 in a structure, 1 removed by the filter, 2 no dimensionality index, 3 its dimension was not "
+                       "extracted, 4 crawling grew a graph there but it stayed below the minimum number of nodes, "
+                       "5 no graph reached it."),
             "diffused": ("manydream_diffused.csv", "Diffused points (CSV)",
                          "One row per point that the filter kept: its row in the table (the same numbering as in the "
                          "per-point results), its dimensionality index, the structure it belongs to (-1: none), and "
@@ -1155,6 +1162,7 @@ class App:
             rows = [dict(dim=j, nodes=g.n_nodes, edges=g.n_edges, points=len(g.points), length=round(g.total_length(), 3))
                     for j, gs in L.graphs_.items() for g in gs]
             self.graph_table.object = pd.DataFrame(rows) if rows else pd.DataFrame({"result": ["no graphs found"]})
+            self.loss_info.object = self._loss_text()
         elif step == 5:
             fitted = [m for m in L.manifolds_ if m.agtm is not None]
             if fitted:
@@ -1423,6 +1431,15 @@ class App:
                     sc.lines(f"graph {k}", v(g.nodes), g.edges, c, 2.5)
                 if "AGTM (fitted graph)" in on and fitted and it.agtm is not None:
                     sc.lines(f"AGTM {k}", v(it.agtm.means_), g.edges, c if "Graphs" not in on else "#0b0b0b", 2.5)
+        if LOST in on and L is not None and L._done >= 3 and not preview:
+            from manydream.results import STATUS, point_status
+
+            st = point_status(L)
+            s = sub(len(self.X))
+            for k in (1, 2, 3, 5, 4, 0):                  # the discarded pieces are drawn late, on top
+                m = st[s] == k
+                if m.any():
+                    sc.points(STATUS[k], v(self.X[s][m]), STATUS_COLORS[k], 1.5 if k in (0, 1) else 2.4, 0.35 if k in (0, 1) else 0.95)
         if BALL in on and L is not None:
             rad, what = self._ball_now()
             sc.sphere(f"{what} = {rad:g}", self._ball_place(sc), rad)
@@ -1473,14 +1490,15 @@ class App:
         elif key == "labels":
             kept = np.zeros(len(self.X), int)
             kept[L.preprocess_.indices] = 1
-            head = ",".join(["row", "kept", "dim_index", "manifold"] + self.feature_names)
+            head = ",".join(["row", "kept", "dim_index", "manifold"] + self.feature_names + ["status"])
+            status = results.point_status(L)
             feats = self.table[:, [self.columns.index(f) for f in self.feature_names]]
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(head + "\n")
                 for a in range(0, len(self.X), 200_000):          # in blocks: no second copy of the table
                     z = slice(a, a + 200_000)
-                    np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z]]),
-                               delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names))
+                    np.savetxt(fh, np.column_stack([np.arange(len(self.X))[z], kept[z], L.dim_index_[z], L.labels_[z], feats[z], status[z]]),
+                               delimiter=",", fmt=["%d"] * 4 + ["%.10g"] * len(self.feature_names) + ["%d"])
         elif key == "diffused":
             results.save_diffused(L, path, names=self.feature_names, scaling=self.scaling)
         elif key == "membership":
@@ -1532,6 +1550,24 @@ class App:
 
     def _dl_labels(self):
         return self._download("labels")
+
+    def _loss_text(self) -> str:
+        """Where the points ended after the graphs step, as counts."""
+        from manydream.results import STATUS, point_status
+
+        L = self.learner
+        st = np.bincount(point_status(L), minlength=len(STATUS))
+        n = max(int(st.sum()), 1)
+        what = {2: "enlarge the radius of the index (step 4)",
+                3: "their index is " + ", ".join(f"{j}-D ({c:,})" for j, c in sorted(L.dim_result_.counts_per_dim().items())
+                                                if j > 0 and j not in L.graphs_)
+                   + ": a structure about as thick as the radius looks like a volume to the index; enlarge the radius "
+                     "of the index or diffuse more (step 3), or tick that dimension above",
+                4: "lower *Minimum nodes per graph* or raise the bridging",
+                5: "crawling could not start or continue there: enlarge the radius of the graphs"}
+        lines = [f"- {STATUS[k]}: **{st[k]:,}** ({100 * st[k] / n:.1f} %)" + (f" — {what[k]}" if k in what else "")
+                 for k in range(len(STATUS)) if st[k]]
+        return "**Where the points ended** (tick the layer *" + LOST + "* to see them in the view):\n" + "\n".join(lines)
 
     def _dl_diffused(self):
         return self._download("diffused")

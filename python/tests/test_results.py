@@ -108,3 +108,34 @@ def test_save_diffused_writes_the_kept_points_at_their_diffused_positions(tmp_pa
     assert np.allclose(B[:, 3:], L.preprocess_.diffused * sd + mu)
     with pytest.raises(ValueError):
         results.save_diffused(manydream.MultiManifoldLearner(r=0.1), tmp_path / "x.csv")
+
+
+def test_point_status_says_where_points_were_lost():
+    from manydream.datasets import noisy_sample
+    rng = np.random.default_rng(0)
+    t = np.linspace(0, 1, 600)[:, None]
+    thin = noisy_sample(np.c_[2 * t, 0 * t, 0 * t], 0.03, 3e5, rng)             # a normal filament
+    thick = noisy_sample(np.c_[2 * t, 0 * t + 2, 0 * t], 0.12, 3e5, rng)        # as thick as r: a volume to the index
+    stub = noisy_sample(np.c_[0.3 * t, 0 * t + 4, 0 * t], 0.03, 3e5, rng)       # too short for min_nodes
+    bg = rng.uniform([-0.5, -0.5, -0.5], [2.5, 4.5, 0.5], (1500, 3))
+    X = np.vstack([thin, thick, stub, bg])
+    part = np.r_[np.zeros(len(thin)), np.ones(len(thick)), np.full(len(stub), 2), np.full(len(bg), 3)].astype(int)
+    L = manydream.MultiManifoldLearner(r=0.1, random_state=0).set_data(X)
+    with pytest.raises(ValueError):
+        results.point_status(L)
+    L.run("graphs")
+    s = results.point_status(L)
+    assert s.shape == (len(X),) and len(results.STATUS) == 6
+    assert (s[part == 0] == 0).mean() > 0.9                                      # in a structure
+    assert (s[part == 1] == 3).mean() > 0.8 and (L.dim_index_[part == 1] == 3).mean() > 0.8
+    assert (s[part == 2] == 4).mean() > 0.8                                      # grown but too small
+    assert (s[part == 3] == 1).mean() > 0.9                                      # removed by the filter
+    L.refit(min_nodes=3)
+    L.run("graphs")
+    assert (results.point_status(L)[part == 2] == 0).mean() > 0.8                # the remedy that the status names
+    L.refit(index_radius=0.3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        L.run("agtm")
+    s = results.point_status(L)
+    assert (s[part == 1] == 0).mean() > 0.8 and (s[L.labels_ >= 0] == 0).all()   # a larger index radius finds the thick one

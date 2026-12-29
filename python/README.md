@@ -274,6 +274,29 @@ share of filament points within `r` of a graph node:
 settings default to the single run of the paper, and both apply to `graph="crawl"` only. See
 `examples/06_filament_network.py`.
 
+### Finding out where structure is lost
+
+`results.point_status(learner)` gives, for every point, where it ended (an index into
+`results.STATUS`). It needs the graphs stage.
+
+| Status | Meaning | What to change |
+|---|---|---|
+| 0 in a structure | Attached to a graph that was kept. | – |
+| 1 removed by the filter | Not kept by the preprocessing. | The filter threshold or radius. |
+| 2 no dimensionality index | Kept, but too few points around it for an index. | A larger index radius. |
+| 3 dimension not extracted | Its index is a dimension not in `dims`. | See below. |
+| 4 grown but too small | Crawling placed nodes there, in a piece below `min_nodes`. | Lower `min_nodes`, raise `bridge`. |
+| 5 not reached by a graph | Right index, but no node was placed near it. | A larger graph radius. |
+
+Status 3 is the usual reason why a dense, clearly visible filament gets no graph. The index judges
+the shape of the points within `r`: a filament about as thick as `r` fills that ball like a volume
+and gets index 3, so it is never crawled as a curve. With filaments of noise radius 0.03 – 0.07 and
+`r = 0.1`, 97 – 100 % of the points ended in a structure; with noise radius 0.1 or 0.15, none did, and
+90 – 100 % had index 3. Use a radius of at least about twice the thickness for the index
+(`index_radius`), or a diffusion that thins the structures first (`MBMS(dim=1)`, or SAF with a larger
+kernel). In the GUI the Graphs step lists the counts per status, the layer *Where points were lost*
+shows them in the view, and the per-point results file has them in its last column.
+
 ### Hierarchical model and outliers
 
 `manydream.HierarchicalAGTM` organises AGTMs in a tree and trains it top-down with the EM scheme of
@@ -385,6 +408,7 @@ print(report)
 | Function | What it gives |
 |---|---|
 | `skeleton`, `save_skeleton` | The nodes and edges of every fitted structure (positions after training, on the mean curve or surface). |
+| `point_status`, `STATUS` | For every point, whether it ended in a structure and otherwise the stage at which it was lost. |
 | `save_diffused` | The points the preprocessing kept, at their diffused positions, with their row in the data, dimensionality index and structure. |
 | `membership`, `save_membership` | For every point, the probability of belonging to each structure or to the uniform background, and the most probable one. |
 | `validate` | Against known labels: true and false positives and negatives for noise against structure, with precision and recall; and for each true manifold its best-matching structure, recall, purity and the number of pieces it was split into. |

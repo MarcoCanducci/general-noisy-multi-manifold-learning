@@ -268,7 +268,7 @@ class MultiManifoldLearner:
         dims = list(range(1, d)) if self.dims is None else [int(j) for j in np.atleast_1d(self.dims)]
         rng = rng_from(self.random_state if not isinstance(self.random_state, np.random.Generator)
                        else self.random_state)
-        self.graphs_ = {}
+        self.graphs_, self.discarded_nodes_ = {}, {}
         for j in dims:
             if not 1 <= j <= d:
                 raise ValueError(f"dims must lie between 1 and {d}")
@@ -277,10 +277,12 @@ class MultiManifoldLearner:
                 self.graphs_[j] = []
                 continue
             D = np.ascontiguousarray(pre.diffused[sel])
+            lost: list = []
             if self.graph == "crawl":
                 gs = multi_manifold_crawl(D, rad, j, eta=self.eta, beta=self.beta, min_points=self.min_points,
                                           min_nodes=self.min_nodes, min_residual=self.min_residual,
-                                          n_runs=self.n_runs, bridge=self.bridge, random_state=rng)
+                                          n_runs=self.n_runs, bridge=self.bridge, random_state=rng,
+                                          discarded=lost)
             else:
                 gs = epsilon_graph(D, rad, j, angle_threshold=self.angle_threshold,
                                    min_points=self.min_points, min_nodes=self.min_nodes, random_state=rng)
@@ -288,7 +290,12 @@ class MultiManifoldLearner:
                 if g.node_index is not None:
                     g.node_index = sel[g.node_index]
             self.graphs_[j] = gs
+            self.discarded_nodes_[j] = np.vstack(lost) if lost else np.zeros((0, d))
         self._attach(rad)                                  # noisy points near each graph; indices refer to the preprocessed set
+        for j, gs in self.graphs_.items():                 # a graph without points is not kept either
+            empty = [g.nodes for g in gs if len(g.points) == 0]
+            if empty:
+                self.discarded_nodes_[j] = np.vstack([self.discarded_nodes_.get(j, np.zeros((0, d)))] + empty)
         self.graphs_ = {j: [g for g in gs if len(g.points) > 0] for j, gs in self.graphs_.items()}
         self.timings_["graphs"] = time.perf_counter() - t
         self._done = 3
