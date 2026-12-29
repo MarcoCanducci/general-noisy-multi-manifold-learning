@@ -24,7 +24,7 @@ def epsilon_graph(diffused, r: float, dim: int, *, noisy=None, angle_threshold: 
     if not 1 <= dim <= d:
         raise ValueError(f"dim must be between 1 and {d}")
     if min_nodes is None:
-        min_nodes = 4 * dim + 4
+        min_nodes = 2 * dim + 2
     tree = build_tree(D)
     labels, _ = tree.ball_cover(r / 2.0, rng_from(random_state).permutation(n).astype(np.int64))
     nb = int(labels.max()) + 1

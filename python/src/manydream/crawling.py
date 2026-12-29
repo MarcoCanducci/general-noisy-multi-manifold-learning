@@ -153,7 +153,7 @@ def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float
 
     Crawling is restarted from random seeds on the points not yet explained until fewer than
     ``min_residual`` remain. After each crawl the points within ``r`` of the new graph are
-    removed. Graphs with fewer than ``min_nodes`` (default ``4 * dim + 4``) nodes are discarded.
+    removed. Graphs with fewer than ``min_nodes`` (default ``2 * dim + 2``) nodes are discarded.
     If ``noisy`` (row-aligned with ``diffused``) is given, each graph gets the indices of the
     noisy points within ``r`` of its nodes in ``graph.points``.
 
@@ -177,7 +177,7 @@ def multi_manifold_crawl(diffused, r: float, dim: int, *, noisy=None, eta: float
     r = check_radius(r)
     n = len(D)
     if min_nodes is None:
-        min_nodes = 4 * dim + 4
+        min_nodes = 2 * dim + 2
     n_runs = int(n_runs)
     if n_runs < 1:
         raise ValueError("n_runs must be at least 1")

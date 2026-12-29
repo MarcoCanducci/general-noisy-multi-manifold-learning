@@ -148,7 +148,7 @@ def test_repeated_crawling_and_bridging_recover_a_sparse_filament_network():
             L = manydream.MultiManifoldLearner(r=r, dims=[1], random_state=seed, **kw).set_data(data.X).run("graphs")
             res.append(_recovered(L.graphs_[1], data, r))
         rec[key] = res
-    assert max(rec["one"]) < 0.7                                    # the example is hard for a single run
+    assert max(rec["one"]) < 0.9                                    # the example is hard for a single run
     assert min(rec["ten"]) >= max(rec["one"]) - 1e-9                # repeating never recovers less than the best single run
     assert abs(rec["ten"][0] - rec["ten"][1]) <= abs(rec["one"][0] - rec["one"][1]) + 0.05
     assert min(rec["bridged"]) > 0.9
@@ -161,3 +161,29 @@ def test_repeated_crawling_and_bridging_recover_a_sparse_filament_network():
     assert [g.n_nodes for g in g1] == [g.n_nodes for g in g2] and all(np.array_equal(a.nodes, b.nodes) for a, b in zip(g1, g2))
     with pytest.raises(ValueError):
         multi_manifold_crawl(D, r, 1, n_runs=0)
+
+
+def test_default_minimum_is_2j_plus_2_and_empty_graphs_are_kept():
+    import manydream
+    from manydream.datasets import noisy_sample
+    rng = np.random.default_rng(1)
+    t = np.linspace(0, 1, 400)[:, None]
+    D = np.c_[rng.uniform(0, 0.42, 400), rng.normal(0, 0.005, (400, 2))]         # room for 5 to 7 nodes at r = 0.1
+    assert len(multi_manifold_crawl(D, 0.1, 1, random_state=0)) == 1             # kept with the default of 4
+    assert len(multi_manifold_crawl(D, 0.1, 1, min_nodes=8, random_state=0)) == 0
+    # a graph whose nodes have no noisy point of their dimension within the radius: kept unless asked otherwise
+    line = noisy_sample(np.c_[2 * t, 0 * t, 0 * t], 0.03, 2e5, rng)
+
+    class Shift:                                                                 # a "diffusion" that moves everything far
+        def apply(self, res, r):
+            from manydream.preprocess import PreprocessResult
+            return PreprocessResult(res.indices, res.noisy, res.diffused + np.array([0.0, 0.5, 0.0]), {})
+
+    for drop, n in ((False, 1), (True, 0)):
+        L = manydream.MultiManifoldLearner(r=0.1, dims=[1], preprocess=Shift(), drop_empty_graphs=drop, random_state=0)
+        L.set_data(line).run("graphs")
+        assert L.n_empty_graphs_ >= 1 and (len(L.graphs_[1]) >= 1) == bool(n)
+    L = manydream.MultiManifoldLearner(r=0.1, dims=[1], preprocess=Shift(), random_state=0).fit(line)
+    assert all(m.agtm is None for m in L.manifolds_) and (L.labels_ == -1).all()
+    from manydream import results
+    assert len(results.point_status(L)) == len(line)

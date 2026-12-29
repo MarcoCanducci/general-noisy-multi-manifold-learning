@@ -22,7 +22,7 @@ STAGES = ("preprocess", "dimension", "graphs", "agtm")
 _PARAM_STAGE = {
     "r": 0, "preprocess": 0,
     "smooth_factor": 1, "index_radius": 1, "dim_min_points": 1, "index_preprocess": 1, "index_density_weight": 1,
-    "dims": 2, "graph": 2, "graph_radius": 2, "agtm_radius": 3, "eta": 2, "beta": 2, "min_points": 2, "min_nodes": 2, "min_residual": 2, "n_runs": 2, "bridge": 2,
+    "dims": 2, "graph": 2, "graph_radius": 2, "agtm_radius": 3, "eta": 2, "beta": 2, "min_points": 2, "min_nodes": 2, "min_residual": 2, "n_runs": 2, "bridge": 2, "drop_empty_graphs": 2,
     "angle_threshold": 2, "attach": 2,
     "epsilon": 3, "agtm_params": 3, "background": 3,
     "random_state": 2, "n_jobs": 0, "verbose": 4,
@@ -129,7 +129,7 @@ class MultiManifoldLearner:
                  graph_radius: float | None = None, agtm_radius: float | None = None,
                  dim_min_points: int | None = None, index_preprocess=None, index_density_weight: bool = False,
                  min_points: int = 5, min_nodes: int | None = None,
-                 min_residual: int = 20, n_runs: int = 1, bridge: float = 0.0, angle_threshold: float = 2.0 / 3.0,
+                 min_residual: int = 20, n_runs: int = 1, bridge: float = 0.0, drop_empty_graphs: bool = False, angle_threshold: float = 2.0 / 3.0,
                  attach: str = "same_dim",
                  background: float = 0.0, agtm_params: dict | None = None, random_state=None,
                  n_jobs: int | None = None, verbose: bool = False):
@@ -149,6 +149,7 @@ class MultiManifoldLearner:
         self.index_density_weight = index_density_weight
         self.min_points = min_points
         self.min_nodes = min_nodes
+        self.drop_empty_graphs = bool(drop_empty_graphs)
         self.min_residual = min_residual
         self.n_runs = n_runs
         self.bridge = bridge
@@ -292,11 +293,15 @@ class MultiManifoldLearner:
             self.graphs_[j] = gs
             self.discarded_nodes_[j] = np.vstack(lost) if lost else np.zeros((0, d))
         self._attach(rad)                                  # noisy points near each graph; indices refer to the preprocessed set
-        for j, gs in self.graphs_.items():                 # a graph without points is not kept either
-            empty = [g.nodes for g in gs if len(g.points) == 0]
-            if empty:
-                self.discarded_nodes_[j] = np.vstack([self.discarded_nodes_.get(j, np.zeros((0, d)))] + empty)
-        self.graphs_ = {j: [g for g in gs if len(g.points) > 0] for j, gs in self.graphs_.items()}
+        # A graph can have no noisy point of its dimension within the radius of its nodes (the diffusion moved
+        # the points further than that). It is kept, without a density model, unless drop_empty_graphs is set.
+        self.n_empty_graphs_ = sum(len(g.points) == 0 for gs in self.graphs_.values() for g in gs)
+        if self.drop_empty_graphs:
+            for j, gs in self.graphs_.items():
+                empty = [g.nodes for g in gs if len(g.points) == 0]
+                if empty:
+                    self.discarded_nodes_[j] = np.vstack([self.discarded_nodes_.get(j, np.zeros((0, d)))] + empty)
+            self.graphs_ = {j: [g for g in gs if len(g.points) > 0] for j, gs in self.graphs_.items()}
         self.timings_["graphs"] = time.perf_counter() - t
         self._done = 3
         self._log("graphs: " + ", ".join(f"{len(v)} of dim {k}" for k, v in self.graphs_.items())

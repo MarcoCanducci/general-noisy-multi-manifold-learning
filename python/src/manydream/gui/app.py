@@ -340,7 +340,11 @@ class App:
         self.w_dims = W.MultiChoice(name="Dimensions to extract", options=[], value=[])
         self.w_eta = W.FloatSlider(name="Step size eta (x radius)", start=0.3, end=1.0, step=0.05, value=0.75)
         self.w_beta = W.FloatSlider(name="Merge tolerance beta (x radius)", start=0.1, end=0.7, step=0.05, value=0.4)
-        self.w_minnodes = W.IntInput(name="Minimum nodes per graph (0 = automatic)", value=0, start=0)
+        self.w_minnodes = W.IntInput(name="Minimum nodes per graph (0 = automatic)", value=0, start=0, description=(
+            "Graphs with fewer nodes are discarded. Automatic is 2 x dimension + 2: 4 nodes for filaments, 6 for "
+            "surfaces. Lower it to keep short pieces, raise it to remove small spurious graphs."))
+        self.w_drop_empty = W.Checkbox(name="Discard graphs without attached points", value=False)
+        self.drop_empty_row = pn.Row(self.w_drop_empty)
         self.w_runs = W.IntInput(
             name="Crawling runs (1 = single run)", value=1, start=1, end=200, description=(
                 "One run of crawling depends on the random order of its starting points: a crawl that starts "
@@ -367,7 +371,7 @@ class App:
                              "by default. The radius is the size of the local "
                              "neighbourhoods in which the crawling fits a flat patch; it starts at the radius of "
                              "the dimensionality index and can be changed here."),
-            self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.w_runs, self.w_bridge,
+            self.w_graph, self.w_dims, self.w_gr_r, self.w_eta, self.w_beta, self.w_minnodes, self.drop_empty_row, self.w_runs, self.w_bridge,
             self.b_graph, self.loss_info, self.graph_table)
 
         # --- 6 agtm
@@ -427,6 +431,10 @@ class App:
         self.w_sv_vals.param.watch(lambda e: self._guard(self._sv_auto, "profile"), "value")
         self.w_sv_fvals.param.watch(lambda e: self._guard(self._sv_auto, "frames"), "value")
         self.w_sv_frame.param.watch(lambda e: self._guard(self._sv_show_frame), "value_throttled")
+        self.drop_empty_row[:] = [tip(self.w_drop_empty, (
+            "A graph is drawn on the diffused points. When the diffusion moved them far, no kept (noisy) point of the "
+            "same dimension may lie within the graph radius of its nodes. Such a graph is kept and shown, but gets no "
+            "density model in step 6 unless points lie within the radius used there. Tick this to remove these graphs."))]
         tip(self.w_manifold, "All: every fitted structure, with the convergence of their fits. One structure: it alone is "
                              "shown in the 3-D view, and the figure below shows a quantity on it.")
         tip(self.w_quantity, "What the figure below shows on the selected structure: its curvature, or the mean of a column "
@@ -1080,7 +1088,7 @@ class App:
             agtm_radius=float(self.w_ag_r.value),
             index_preprocess=self._as_spec(self._index_steps()), index_density_weight=bool(self.w_idx_weight.value),
             graph=self.w_graph.value, dims=sorted(int(j) for j in self.w_dims.value), eta=self.w_eta.value,
-            beta=self.w_beta.value, min_nodes=self.w_minnodes.value or None,
+            beta=self.w_beta.value, min_nodes=self.w_minnodes.value or None, drop_empty_graphs=self.w_drop_empty.value,
             n_runs=int(self.w_runs.value or 1), bridge=float(self.w_bridge.value or 0.0), epsilon=self.w_eps.value,
             background=self.w_bg.value,
             agtm_params=dict(max_iter=self.w_iter.value, on_degenerate=self.w_degen.value, zeta_bounds=zb))
@@ -1124,7 +1132,10 @@ class App:
         elif step == 4:
             n = sum(len(v) for v in L.graphs_.values())
             self._say(f"Found **{n}** manifold graph{'s' if n != 1 else ''}: " + ", ".join(
-                f"{len(v)} of dimension {k}" for k, v in L.graphs_.items()) + f" ({t:.1f} s).",
+                f"{len(v)} of dimension {k}" for k, v in L.graphs_.items()) + f" ({t:.1f} s)."
+                + (f" **{L.n_empty_graphs_}** of them {'have' if L.n_empty_graphs_ != 1 else 'has'} no attached points "
+                   "(points 0 in the table); tick *Discard graphs without attached points* to remove them."
+                   if L.n_empty_graphs_ and not L.drop_empty_graphs else ""),
                 "success" if n else "warning")
             self.w_layers.value = ["Kept points (noisy)", "Graphs"]
         elif step == 5:
@@ -1648,7 +1659,7 @@ class App:
             f"    graph_radius={p['graph_radius']!r}, agtm_radius={p['agtm_radius']!r},",
             f"    index_preprocess=index_preprocess, index_density_weight={p['index_density_weight']!r},",
             f"    graph={p['graph']!r}, dims={p['dims']!r}, eta={p['eta']!r}, beta={p['beta']!r}, "
-            f"min_nodes={p['min_nodes']!r}, n_runs={p['n_runs']!r}, bridge={p['bridge']!r},",
+            f"min_nodes={p['min_nodes']!r}, drop_empty_graphs={p['drop_empty_graphs']!r}, n_runs={p['n_runs']!r}, bridge={p['bridge']!r},",
             f"    epsilon={p['epsilon']!r}, background={p['background']!r},",
             f"    agtm_params={p['agtm_params']!r},".replace("inf", "np.inf"),
             "    random_state=0,", ").fit(X)", "", "print(learner.summary())",

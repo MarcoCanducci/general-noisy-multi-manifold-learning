@@ -56,6 +56,7 @@ def test_exports_and_generated_script_reproduce_the_session(app, tmp_path):
     assert rows[0].startswith("row,kept,dim_index,manifold") and len(rows) == len(a.X) + 1
     assert rows[0].endswith(",status") and {r.rsplit(",", 1)[1] for r in rows[1:]} <= set("012345")
     assert "Where the points ended" in a.loss_info.object and "in a structure" in a.loss_info.object
+    assert a.w_drop_empty.value is False and a._params()["drop_empty_graphs"] is False and "drop_empty_graphs=False" in a.script()
     a.w_layers.value = ["Where points were lost"]
     a.refresh_view()
     diff = a._dl_diffused().getvalue().decode().splitlines()
@@ -403,7 +404,7 @@ def test_filament_network_with_repeated_crawling_and_bridging(tmp_path):
             a._run_step_impl(step)
     L = a.learner
     assert L.n_runs == 10 and L.bridge == 3.0
-    assert sum(g.n_nodes for gs in L.graphs_.values() for g in gs) > 1.4 * single
+    assert sum(g.n_nodes for gs in L.graphs_.values() for g in gs) > 1.2 * single
     assert max(int(m.graph.degree.max()) for m in L.manifolds_) >= 3           # a graph with a junction went through AGTM
     assert "n_runs=10, bridge=3.0" in a.script()
     k = next(i for i, m in enumerate(L.manifolds_) if m.dim == 1 and m.agtm is not None)

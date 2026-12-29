@@ -31,5 +31,7 @@ def test_agreement_with_matlab_results_on_three_toroids():
     both = kept & kept_m
     assert (L.dim_index_[both] == full[both]).mean() > 0.97     # dimensionality index
     # MATLAB assigned 5083 / 5256 / 5075 points to the three toroids
-    assert [mf.dim for mf in L.manifolds_] == [2, 2, 2]
-    assert all(4500 < mf.n_points < 5600 for mf in L.manifolds_)
+    surfaces = [mf for mf in L.manifolds_ if mf.dim == 2]
+    assert len(surfaces) == 3 and all(4500 < mf.n_points < 5600 for mf in surfaces)
+    # with the minimum of 2 j + 2 nodes a short curve can be found among the few points of index 1
+    assert all(mf.graph.n_nodes < 10 and mf.n_points < 200 for mf in L.manifolds_ if mf.dim == 1)

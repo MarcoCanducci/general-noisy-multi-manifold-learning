@@ -197,7 +197,8 @@ Steps can be registered by name with `manydream.preprocess.register` or through 
 | `DensityFilter(radius_factor, min_points)` | 0.5, 6 | A point is kept if its ball of radius `radius_factor * r` holds at least `min_points` points in both the noisy and the diffused set. `min_points` must separate background from structure; `manydream.viz.plot_density_counts` shows the histogram to choose it from. |
 | `smooth_factor` | 1.0 | Spatial smoothing radius of the dimensionality index, in units of `r`. |
 | `eta`, `beta` | 0.75, 0.4 | Crawling step size and merge tolerance, in units of `r`. |
-| `min_nodes` | `4 j + 4` | Smaller graphs are discarded. |
+| `min_nodes` | `2 j + 2` | Smaller graphs are discarded (4 nodes for filaments). |
+| `drop_empty_graphs` | `False` | Remove graphs with no noisy point of their dimension within the graph radius of their nodes. By default they are kept, without a density model. |
 | `n_runs` | 1 | Number of crawling runs. With more than one, crawling is repeated with other random starting orders and graphs that partly overlap are merged ([below](#structure-missed-by-crawling)). |
 | `bridge` | 0 | In units of `r`. Above 0, a free end of a graph is joined to the nearest node ahead of it in another piece within this distance, and short pieces are kept until then ([below](#structure-missed-by-crawling)). |
 | `epsilon` | 1 | Spacing, in hops, of the AGTM basis-function centres. |
@@ -265,11 +266,12 @@ share of filament points within `r` of a graph node:
 
 | `n_runs` | `bridge` | recovered | between seeds |
 |---|---|---|---|
-| 1 | 0 | 0.53 – 0.59 | different pieces each time |
-| 10 | 0 | 0.59 – 0.63 | nearly the same |
-| 1 | 2 | 0.95 – 0.96 | nearly the same |
+| 1 | 0 | 0.78 – 0.84 | different pieces each time |
+| 10 | 0 | 0.84 | the same |
+| 1 | 2 | 0.96 | the same |
 | 10 | 2 | 0.96 | the same |
 
+These are with the default `min_nodes` of 4; with 8, the single run recovers 0.53 – 0.59.
 0.96 is all that survives the preprocessing and the dimensionality index in this example. Both
 settings default to the single run of the paper, and both apply to `graph="crawl"` only. See
 `examples/06_filament_network.py`.
@@ -601,7 +603,7 @@ where a different choice is numerically sounder, it deviates. All of these are p
 | Tangent frame while crawling | parent eigenvectors projected and normalised | two (or three) stored edge directions | parent frame projected and re-orthonormalised (polar factor), any `j` |
 | Node degree | not limited | at most `2 j`, with exceptions | at most `2 j` (one neighbour per ± frame direction) |
 | Node identity | – | coordinates printed to strings and parsed back | point indices |
-| Minimum graph size | – | `2 j + 2` nodes | `4 j + 4` nodes (`min_nodes`) |
+| Minimum graph size | – | `2 j + 2` nodes | `2 j + 2` nodes (`min_nodes`) |
 | Basis functions | RBF of graph distance, `gamma = 2 epsilon` | width `3 x` centre spacing, centres only at nodes of degree `> j` | RBF of graph distance, `gamma = 2 epsilon`, **normalised** to sum to one at every node, centres from an epsilon-net over all nodes. Plain RBFs cannot reproduce the node positions of an irregular crawled graph (residual larger than the node spacing); normalised ones can. |
 | Local covariance | kernel scale `l_i` (mean embedded edge length) | kernel scale `2 r`, replaced by `0.01 I` if ill-conditioned | paper's `l_i`, relative eigenvalue floor (`cov_floor`) |
 | W update | eq. 9 | truncated-SVD pseudo-inverse; precisions rescaled cumulatively across iterations | eq. 9 with consistent precisions, Cholesky or conjugate gradients |

@@ -120,7 +120,7 @@ def test_point_status_says_where_points_were_lost():
     bg = rng.uniform([-0.5, -0.5, -0.5], [2.5, 4.5, 0.5], (1500, 3))
     X = np.vstack([thin, thick, stub, bg])
     part = np.r_[np.zeros(len(thin)), np.ones(len(thick)), np.full(len(stub), 2), np.full(len(bg), 3)].astype(int)
-    L = manydream.MultiManifoldLearner(r=0.1, random_state=0).set_data(X)
+    L = manydream.MultiManifoldLearner(r=0.1, min_nodes=8, random_state=0).set_data(X)
     with pytest.raises(ValueError):
         results.point_status(L)
     L.run("graphs")
@@ -130,7 +130,7 @@ def test_point_status_says_where_points_were_lost():
     assert (s[part == 1] == 3).mean() > 0.8 and (L.dim_index_[part == 1] == 3).mean() > 0.8
     assert (s[part == 2] == 4).mean() > 0.8                                      # grown but too small
     assert (s[part == 3] == 1).mean() > 0.9                                      # removed by the filter
-    L.refit(min_nodes=3)
+    L.refit(min_nodes=None)                                                      # the default, 4 for filaments
     L.run("graphs")
     assert (results.point_status(L)[part == 2] == 0).mean() > 0.8                # the remedy that the status names
     L.refit(index_radius=0.3)
